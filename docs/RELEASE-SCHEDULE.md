@@ -1,5 +1,11 @@
 # Scheduled prereleases
 
+## December 6 maintenance prerelease
+
+Publication of **v3.1.4** is scheduled to start on **Sunday, December 6, 2026, at 11:59 p.m. PST** (Monday, December 7 at 07:59 UTC). It carries the Grade Lab features from v3.1.3 and the release-workflow correction from [PR #6](https://github.com/sodium-qed/aeries-playground/pull/6). See the [release notes](RELEASE-3.1.4.md). The [v3.1.3 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) is available now.
+
+## November prereleases
+
 The Developer/public integration and its bonus-band follow-up are **prereleases**. Publishing either version must leave **v3.0.0** as the stable **Latest** release. This policy supersedes earlier preparation text describing 3.1.0 or 3.1.1 as a future stable release or Latest promotion; the 3.0.0 audit and publication records remain historical evidence for that stable artifact.
 
 ## Dates and scope

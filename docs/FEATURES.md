@@ -1,6 +1,6 @@
 # Feature guide
 
-> **Available releases:** [v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) is the stable Latest release. The [v3.1.0 integration](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.0) and [v3.1.1 bonus-band update](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.1) are published prereleases.
+> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [December 6 v3.1.4 prerelease schedule](RELEASE-SCHEDULE.md#december-6-maintenance-prerelease)
 
 Use Playground on a recognized Aeries dashboard or gradebook to customize the display, inspect assignment weights, and try possible scores. The changes are local: a hypothetical score never submits a grade or creates an assignment in Aeries.
 
@@ -23,6 +23,7 @@ This guide includes the published **3.1.0 unified prerelease**. See the [verifie
 
 | Download | What it selects |
 | --- | --- |
+| [3.1.3 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.3/aeries-playground.user.js) | Edit an assignment’s displayed percentage in Grade Lab. Includes personal assignment comments. |
 | [3.1.2 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.2) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.2/aeries-playground.user.js) | [Personal assignment comments](#personal-assignment-comments) in the grade testing lab. |
 | [3.1.1 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.1) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.1/aeries-playground.user.js) | Configurable purple score-5 band for grades above the bonus cutoff. |
 | [3.1.0 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.0) · [3.1.0 userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.0/aeries-playground.user.js) | The verified unified prerelease artifact. |

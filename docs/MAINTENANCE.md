@@ -1,6 +1,6 @@
 # Maintenance and release status
 
-> **Available releases:** [v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) is the stable Latest release. The [v3.1.0 integration](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.0) and [v3.1.1 bonus-band update](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.1) are published prereleases.
+> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [December 6 v3.1.4 prerelease schedule](RELEASE-SCHEDULE.md#december-6-maintenance-prerelease)
 
 The [3.1.1 publication record](RELEASE-SCHEDULE.md) links the verified bonus-band asset, merge, and publication checks. The original publication run is the recovery point for that release. Live Aeries and userscript-manager behavior was not tested.
 
@@ -70,6 +70,6 @@ During the earlier documentation phase, six parallel reviewers reread the curren
 
 ## Publication safeguards
 
-The integration candidate prepares a publisher frozen to its own 3.1.0 source hash and byte count; the original 3.0.0 release and audit evidence remain preserved. Source-path filtering prevents documentation-only pushes from initiating publication. A nonmatching source push skips; manual recovery rejects a mismatch. Required checks run before release mutations. Historical tags are never moved and conflicting assets are never overwritten. Recovery verifies the original reviewed workflow commit, attached source bytes, stable metadata and Latest selection. The timed merge uses the same publisher at the exact resulting merge commit; a schedule is not a substitute for those checks.
+Pushes and pull requests run repository checks. The legacy stable-release workflow accepts only a manual trigger and is kept disabled under the [prerelease policy](RELEASE-SCHEDULE.md). The [v3.1.4 notes](RELEASE-3.1.4.md) describe the December maintenance release. At publication, verify the tag's commit and compare the attached userscript with the candidate by size and SHA-256.
 
 The complete tests and remaining limitations are recorded in [the audit](AUDIT-3.0.0.md). They are not a guarantee of zero bugs, live-browser compatibility, security certification, or legal determination.

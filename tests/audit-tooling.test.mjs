@@ -279,11 +279,12 @@ test('a concurrent Latest selection after publication is reported and preserved'
   assert.equal(result.writes.filter(write => write[0] === 'publish').length, 1);
 });
 
-test('CI discovers every regression suite and publishing retains guarded source-only triggers', async () => {
+test('CI checks pushes and pull requests while the legacy publisher accepts only manual dispatch', async () => {
   const checks = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
   const release = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
   assert.match(checks, /run: node --test tests\/\*\.test\.mjs/);
-  assert.match(release, /branches: \[main\]\n    paths:\n      - 'aeries-playground\.user\.js'\n  workflow_dispatch:/);
+  assert.match(checks, /^on:\n  push:\n  pull_request:/m);
+  assert.match(release, /^on:\n  workflow_dispatch:\n\npermissions:/m);
   assert.match(release, /github\.repository == 'sodium-qed\/aeries-playground' && github\.ref == 'refs\/heads\/main'/);
   assert.match(release, /cancel-in-progress: false/);
   assert.match(release, /node-version: '24'/);
