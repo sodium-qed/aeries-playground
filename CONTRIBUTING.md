@@ -1,55 +1,99 @@
-# Contributing
+# Contributing to Aeries Playground
 
-Keep changes focused on a specific bug, useful feature, or documentation improvement. Preserve the applicable license, copyright, attribution, and third-party notices.
+> **Available releases:** [v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) is the stable Latest release. The [v3.1.0 integration](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.0) and [v3.1.1 bonus-band update](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.1) are published prereleases.
 
-## Bug reports and feature requests
+A useful contribution can be one sentence: an idea, an unclear instruction, or something that did not work. You do not need to write code or know the cause. A GitHub account is enough to submit an issue or pull request; no other account or service is required.
 
-Use the repository's [issue forms](https://github.com/sodium-qed/aeries-playground/issues/new/choose). For a bug, describe your browser, userscript manager, relevant Aeries page, active settings, steps to reproduce, and expected versus actual behavior. Use generic course names and invented grades.
+If the [README](README.md) carries a temporary maintenance notice, follow it before making commits. Suggestions and bug reports remain welcome during a pause; scheduled maintenance is exempt.
 
-For a feature request, explain what you want to do, how the proposed feature would help, and whether an existing setting already covers part of the need. For sensitive reports, follow [SECURITY.md](SECURITY.md) before posting details publicly.
+Developer and public editions are unified in the verified **3.1.0 prerelease**. **3.0.0 remains stable Latest.** The [merge result](docs/MERGE-RESULT.md) records the completed integration; the [merge plan](docs/MERGE-PLAN.md) preserves its original schedule and recovery instructions. Continue using focused pull requests and retain the public audit fixes when resolving conflicts.
 
-Do not offer or request an Aeries account, login credentials, session cookies, page exports, or saved-settings exports to reproduce a problem. Replace student and teacher names, assignment titles, grades, and identifying details in any example or screenshot. A small invented example with the relevant grading rules is more useful than a complete gradebook.
+## Choose a starting point
 
-For schedule problems, include the displayed school date, approximate time, expected period, and whether **What class is next (MVHS)** was enabled. That setting starts off and must be enabled explicitly. For an update or installation problem, say whether this was a fresh install or a manually replaced file; a fresh Tampermonkey install uses manual updates. For settings problems, describe the selected profile/year with generic labels and whether more than one Aeries tab was open.
+| I want to… | Start here |
+| --- | --- |
+| Suggest an improvement | [Make a suggestion](https://github.com/sodium-qed/aeries-playground/issues/new?template=feature_request.yml) |
+| Report a problem | [Report a bug](https://github.com/sodium-qed/aeries-playground/issues/new?template=bug_report.yml) |
+| Install the script or understand a control | [Installation](README.md#install), [feature guide](docs/FEATURES.md), and [troubleshooting](docs/FEATURES.md#troubleshooting) |
+| Report a possible vulnerability or data leak | Follow [SECURITY.md](SECURITY.md#report-a-vulnerability-privately) before sharing details |
+| Improve the documentation or code | Follow [your first change](#your-first-change) |
 
-For GPA problems, include the installed userscript's metadata version and whether it came from a stable release, the [weighted-GPA prerelease](docs/FEATURES.md#weighted-gpa-prerelease), or `main`. Use a few fictional courses with posted letters, inclusion choices, and Honors/AP selections; say whether numeric 4/3/2/1 display is on. Report both expected averages rather than real student grades or storage exports.
+If a direct form link fails, open [Issues → New issue](https://github.com/sodium-qed/aeries-playground/issues/new/choose). You can search [existing issues](https://github.com/sodium-qed/aeries-playground/issues) and add an example to a matching report, but you do not need to prove that your issue is new before asking for help.
 
-For KBAR problems, include the installed metadata version, how playback was requested, whether the Playground dialog or an editable control had focus, and whether you paused or closed the player. Describe any playback restriction or unexpected page-layout change. Use no live account data; the hidden player can be controlled or closed from Settings.
+## Make a suggestion
 
-## Source and documentation
+The [suggestion form](https://github.com/sodium-qed/aeries-playground/issues/new?template=feature_request.yml) has one required question: **What would you like to do?** Describe the improvement and when it would help. A sentence or two is enough; an invented example or sketch is optional.
 
-The installable source is [aeries-playground.user.js](aeries-playground.user.js). Keep its userscript metadata first, and preserve its stable filename, name, and namespace. Explain how a proposed change affects users and which pages or grading rules it supports.
+Give the issue a descriptive title, such as “Make the weight preview explanation easier to find.” Spell out abbreviations, and give unrelated ideas separate issues. You do not need research, an implementation plan, or code. A suggestion records a need; it does not promise a feature or release date.
 
-Keep the [README](README.md) as the installation guide and overview, the [feature guide](docs/FEATURES.md) as the user manual, and the [calculation reference](docs/CALCULATIONS.md) as the explanation of modeled behavior. Document actual behavior and limitations.
+## Report a bug
 
-Keep upcoming, prerelease, and stable-release behavior clearly identified. Weighted GPA and KBAR are available in the 2.2.1 prerelease; the older weighted-GPA-only 2.1.0 prerelease remains a historical download. The raw-`main` installation link follows the source on `main`. Use explicit version-tagged release/asset addresses when referring to a particular version, rather than a Latest-download shortcut. Documentation-only commits must not replace the installable source or publish release tags/assets. Label future features as upcoming until their corresponding source is published. Keep the README as an overview without explicit version labels, dates, or a changelog; put availability details in the feature guide. Do not add a CHANGELOG file. Check that release automation does not publish code from an ordinary documentation-only push.
+The [bug form](https://github.com/sodium-qed/aeries-playground/issues/new?template=bug_report.yml) requires only **What happened?** Name the page or control, describe what you saw, and say what you expected if you know. Add the clicks that led to the problem when you can. A problem that happened once is still worth reporting.
 
-Keep security, permissions, data-handling, and review information in the explanatory comment at the top of the userscript. Update that comment whenever the corresponding behavior changes, and mention the change in the pull request. `SECURITY.md` points readers there and explains the reporting process.
+Browser, userscript manager, script version, and a small invented example help, but those fields are optional. You do not need developer tools, page source, or access to anyone else's Aeries account. You can submit a report without clearing settings or trying to diagnose it yourself.
 
-## Checking a proposed change
+### Find the installed version
 
-From the repository root, run:
+In your userscript manager's dashboard, open **Aeries Playground** and read the `@version` line near the top of its editor. Do not edit it to file a report. If known, include the release tag or source commit and whether you installed from a release or the README's `main` link. Say whether it was a fresh install or manual replacement. “I don't know” is fine.
 
-```sh
-node --test tests/check-userscripts.test.mjs
-node scripts/check-userscripts.mjs
-```
+`main` can change between releases, and different files can carry the same version number. A version label alone does not identify the exact file. See [release-specific downloads](docs/FEATURES.md#available-release).
 
-This checker parses JavaScript and basic userscript metadata; it does not run the browser features or certify their security.
+### Use a small invented example
 
-Validate the behavior your change affects using invented data. For a calculation change, show the inputs, policy, expected result, and observed result. For controls or persistence changes, check the relevant toggle, reload behavior, and any affected saved rules. Keep schedule-off behavior and explicit opt-in intact when changing the optional widget. Check documentation links and control names for a documentation-only change.
+For a calculation problem, include just enough fictional work and grading rules to explain it. Keep a blank score, a numeric zero, and an explicitly excluded assignment distinct. Write your expected calculation separately from the result Playground displayed.
 
-For changes to the weighted-GPA feature, check A/B/C/D/F against both scales, plus/minus handling, selected D/F without bonuses, mixed and unchecked courses, exclusions, duplicate course identities, F as zero, and empty/non-A–F inputs. Five included, selected A/B/C/D/F courses must give unweighted **2.00** and weighted **2.60**. Confirm that numeric-rating mode is unchanged; selection defaults, both editing locations, save/reload, profile/year isolation, and clear-settings behavior should also be covered. Formula checks do not establish that controls work in a live Aeries session.
+For example, use this **fictional total-points course**, with no score limits or replacement rules:
 
-For KBAR changes, check no player exists before interaction; **P** ignores editable controls and the open Playground dialog; Settings/menu playback controls work; pause retains the iframe; close, master pause, reset, and page exit remove it; and playback state is not saved. Check source/origin validation on incoming player messages, fixed URL parameters with no grade data, blocked playback/error recovery through the visible **Settings → Open on YouTube** link (including when the embed never becomes ready), and no added page scroll space. Check that the link is keyboard-accessible, opens only on user activation, sends no referrer, and works with Playground paused or the embed closed. Distinguish a mocked player check from real third-party playback. Do not change player placement silently or claim an independent audit.
+| Assignment | Earned / possible | Status |
+| --- | --- | --- |
+| Practice A | 8 / 10 | Graded and included |
+| Quiz B | 0 / 10 | Graded and included |
+| Project C | blank / 20 | Ungraded |
 
-For schedule or settings changes, cover ordinary last-write-wins saves separately from clear-settings reset detection. Disabling schedule access stops the current tab; another open tab can retain the old opt-in, continue requests, and save it again until reloaded. Documentation must instruct users to reload other Aeries tabs promptly rather than promise immediate cross-tab revocation.
+The current grade is `(8 + 0) / (10 + 10) × 100 = 40%`. The blank score is not a zero. With **Show ungraded assignments** off, A and B each have 50% of the current weight map. Turning it on gives preview shares of 25%, 25%, and 50%; the current grade stays 40%. Add what you actually saw and how you reached it. Do not replace these invented rows with real grades.
 
-Describe the checks actually performed and any remaining limits in the pull request. Do not describe static parsing or an AI review as proof of zero risk. If a display problem needs recovery, disabling the script in the userscript manager and reloading preserves saved settings; **Clear saved settings and pause** is a separate action that removes configuration and should not be a routine debugging prerequisite.
+### Extra details that may help
 
-## License
+Include these only when relevant and known:
 
-Contributions intended for inclusion in this project must be offered under the [Aeries Playground Open Source License, Version 1.0](LICENSE). Only contribute material you have the right to license, and preserve applicable third-party notices.
+| Problem | Useful details |
+| --- | --- |
+| Grade calculation | Total points or category weights; fictional scores and possible points; exclusions, rounding, and other rules; posted baseline versus a hypothetical edit; whether Aeries' missing-only filter was on. |
+| GPA or 4/3/2/1 summary | Display mode, fictional posted letters, included courses, Honors/AP selections, and expected versus displayed average. |
+| Weight map | **Show ungraded assignments** on/off; blank, zero, or excluded rows; known or missing possible points and category weights. |
+| Next class | Displayed school date, approximate time and time zone, expected period number, and whether **What class is next (MVHS)** was enabled. Omit class names. |
+| KBAR music | **P**, Settings, or manager-menu control; whether a text field or Playground dialog had focus; pause versus close; whether **Settings → Open on YouTube** worked. |
+| Saved settings | Generic profile/year labels, the relevant Save button or toggle, whether a reload changed the result, and whether another Aeries tab was open. Do not export settings. |
+| Installation | Browser and manager, release or `main`, fresh install or replacement, and whether more than one copy was enabled. |
 
-The custom license allows redistribution and commercial use, requires source access under the same license for distributed modifications, and expressly permits submitting the complete code to AI tools or human security auditors, including paid services. Private changes need not be published. This license is designed to meet the [Open Source Definition](https://opensource.org/osd) but is not OSI-approved; read its full terms before distributing copies.
+For a display problem, an optional comparison is to disable the script in the manager and reload; this keeps its saved configuration. **Clear saved settings and pause** deletes configuration and is not a routine debugging step.
 
+## Keep account data out of contributions
+
+Issues, pull requests, commits, and attachments are public. Use generic courses and examples created from scratch. A few typed rows or a hand-drawn screen is often enough.
+
+Do not share real grades, student or account identifiers, passwords, cookies, session tokens, logged-in URLs, copied Aeries pages or DOM, browser profiles, network captures, or saved-settings exports. Configuration can contain course names, identifiers, and assignment references even though posted grades and hypothetical scores are not saved. Do not offer or request account access for reproduction.
+
+Screenshots are optional. Remove identifying information, real grades, class and assignment details, browser account details, and private URL parameters before sharing one. If you cannot confidently remove them, use a written example instead. Review every attachment and staged diff; [.gitignore](.gitignore) cannot sanitize uploads or remove data already committed.
+
+For a possible vulnerability or unintended disclosure, follow the [private-reporting instructions](SECURITY.md#report-a-vulnerability-privately). If **Report a vulnerability** is available on the repository's Security tab, use it. Otherwise, open a blank issue asking only for a private reporting channel, without vulnerability details, exploits, or personal information. The policy does not enable private reporting or promise a response time.
+
+## Your first change
+
+Choose one focused improvement, following any active maintenance notice. A small wording correction needs no issue first. For a larger change, start an issue explaining the user need so the scope can be discussed.
+
+For a small documentation edit, you can work entirely on GitHub:
+
+1. Open the file on GitHub and select its edit control. Follow GitHub's prompts to create a fork or branch if needed.
+2. Make the correction and preview the rendered Markdown. Open the links you changed and check any control names against the [feature guide](docs/FEATURES.md).
+3. Propose the change in a pull request against this repository's `main` branch. Explain the problem, the correction, and what you checked. Say which local commands or browser checks you did not run.
+
+For code or several files, use the [developer guide](docs/DEVELOPMENT.md). It covers cloning a fork, Node.js 24, the source map, repository checks, and verification for each feature. There is no package installation or build step.
+
+Before submitting either kind of change, read the complete diff, remove unrelated edits, and confirm it contains only material you intend to make public. Fill out the [pull request template](.github/pull_request_template.md) with actual results and remaining limits. Identify source-comment and license-notice edits separately from changes to executable code. A documentation correction does not need an `@version` bump or a new release.
+
+## Contribution license
+
+Offer only material you have authority to license under the repository's [Aeries Playground Open Source License, Version 1.0](LICENSE). You retain your copyright; contributing does not transfer it or authorize unspecified future license revisions. Preserve applicable copyright, attribution, and separate third-party notices. See [contributing and copyright](docs/LICENSING.md#contributing-and-copyright).
+
+The license permits complete-source review by AI tools, scanners, and human reviewers, including paid services. Share the script alone; review needs no account data or copied Aeries pages. Read [review the complete source](docs/LICENSING.md#review-the-complete-source) for the permission and its limits. An AI review is not an independent security audit.

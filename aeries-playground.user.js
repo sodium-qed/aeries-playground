@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Aeries Playground
 // @namespace    local.aeries-playground
-// @version      2.2.1
-// @description  Aeries grade tools, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, the next class from mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
+// @version      3.1.1
+// @description  Aeries grade tools, a configurable purple bonus grade band, saved and temporary /4 assignment weights, native regression forecasts, validated fractional-score recovery and conservative rounding-aware targets, an assignment weight map with an optional ungraded-work preview, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, a next-class countdown that continues after school using mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
 // @match        https://mvla.aeries.net/student/*
 // @run-at       document-idle
 // @noframes
@@ -19,218 +19,473 @@
 // ==/UserScript==
 
 /*
+ * 3.1.1 bonus update after unification: Build on the unified 3.1.0 source.
+ * Add a configurable purple bonus band: strictly above 100% or 4 by default,
+ * shown as Playground rating 5. Letter-based GPA calculations are unchanged.
+ * This is a separate update from the November 1 Developer/public merge.
+ * See docs/RELEASE-3.1.1.md for the November 8 release preparation.
+ *
+ * 3.1.0: Unify Developer and public features on the
+ * audited 3.0.0 base. Add saved and temporary /4 assignment multipliers,
+ * native regression forecast badges, validated card/raw-score precision,
+ * and bounded rounding reconciliation with conservative target scores.
+ * Existing identity, schema, manual updates and opt-in permissions remain.
+ * Synthetic regression coverage is not live Aeries/browser validation.
+ * See docs/RELEASE-3.1.0.md and docs/MERGE-PLAN.md for release readiness.
+ *
+ * 3.0.0: Correct grade reconciliation, scenario validation, saved-state
+ * recovery, native-page lifecycle, schedule timeouts and KBAR playback races.
+ * Add synthetic regression coverage and verified stable-release recovery.
+ * See docs/AUDIT-3.0.0.md for coverage and remaining live-browser limits.
+ *
+ * 2.4.0 (prerelease): Add a saved Show ungraded assignments
+ * toggle inside the weight map. Ungraded work uses neutral gray circles in
+ * a points-based weight preview; missing scores never become counted zeros.
+ * Assignments without known positive points or category weights stay in the
+ * list without a circle. The toggle starts off and affects only the map.
+ * Preserve the visible Settings > Open on YouTube KBAR fallback.
+ *
+ * 2.3.0: Preserve the full on-page Aeries score (for example,
+ * 14.66666666666667 / 15) when the desktop table displays 14.67 / 15.
+ * Use the validated value in grade reconstruction and hypothetical testing.
+ * Includes the latest 2.2.1 KBAR playback updates and the next-school-day
+ * countdown, with weekend, no-school-day, and Pacific daylight-saving support.
+ *
  * PRIVACY, PERMISSIONS, AND SECURITY NOTES
  *
- * Aeries Playground changes the page you see and calculates hypothetical
- * grades in your browser. It does not change your official grades, submit
- * grade changes to Aeries, or change account settings.
+ * This source reads the current Aeries page and changes its local display.
+ * Grade calculations run in the browser. It does not submit grade changes,
+ * change account settings, request a password, read login cookies, or fetch
+ * additional Aeries records. These are descriptions of this file, not a
+ * security certification or protection against a malicious replacement.
+ * Full policy and reporting instructions: SECURITY.md in the official repository.
  *
- * AT A GLANCE
- * - Grade tools work without this script making external requests. Public
- *   schedule access starts off, including when upgrading an older install,
- *   until you enable the explained next-class toggle in Settings.
- * - Schedule requests contain no grades, class names, or Aeries account data.
- * - Posted grades and hypothetical scores are not saved. Saved preferences
- *   and course policies can be cleared from Settings.
- * - Updates are manual on a fresh Tampermonkey install; see the update note
- *   below. Optional KBAR playback loads a third-party YouTube embed only
- *   after you press P or use its playback button. YouTube may collect
- *   playback information and show ads; see the KBAR section below.
- * These statements describe this file, not a security certification. Like
- * any userscript, it relies on your browser, manager, and installed source.
+ * CONTROLS
+ * - S outside editable controls opens Settings; the manager menu also works.
+ *   Feature toggles apply and attempt to save immediately. Check the visible
+ *   save status for storage errors. If saving fails, the previous stored choice
+ *   can return on reload even though the change worked in this tab.
+ * - Grade tools do not require public schedules or KBAR. Leave "What class
+ *   is next (MVHS)" off and do not start KBAR to avoid those integrations.
+ *   Aeries, your browser, and your manager can still make their own requests.
+ * - Turning the schedule setting off revokes consent, clears its in-memory
+ *   cache, stops refreshes, requests cancellation, and ignores late responses
+ *   in this tab. A request already received by a service cannot be recalled.
+ * - Turning off "Enable Playground" pauses enhancements, closes the grade lab,
+ *   removes KBAR, and stops schedule work. It keeps settings and consent;
+ *   re-enabling Playground can resume previously enabled schedule requests.
+ * - "Clear saved settings and pause" replaces active configuration with
+ *   paused defaults, schema/migration flags, and a reset marker. Check for
+ *   success or a storage error. Manager sync and backups remain separate.
+ * - Disable/remove the script in your manager and reload every Aeries tab
+ *   to stop it entirely. Disabling does not erase its saved configuration.
+ * - Reload or close other Aeries tabs after changing consent, pausing, or
+ *   clearing settings. Changes do not immediately update those tabs.
  *
- * WHERE IT RUNS AND WHAT IT READS
- * - Runs on https://mvla.aeries.net/student/ pages, outside embedded frames.
- *   The userscript metadata and an additional hostname/path check limit it
- *   to those pages.
- * - Reads the course cards, assignments, grades, categories, and grading
- *   information already displayed on the page to build its local tools.
- * - Does not request your password, read login cookies, identify the signed-in
- *   account, or fetch hidden Aeries records.
- * - Hypothetical scores, added assignments, and calculated results stay in
- *   page memory. They reset when you exit grade testing, reload, switch
- *   gradebooks/settings scope, or a gradebook refresh is detected. Course
- *   grading settings and replacement rules are saved.
+ * PAGE DATA AND SAVED CONFIGURATION
+ * - Metadata limits execution to https://mvla.aeries.net/student/* outside
+ *   frames, at document-idle. Code also checks the hostname and /student/ path.
+ * - Reads displayed courses, assignments, scores, categories, and grading
+ *   information. For eligible percentage gradebooks it can restore a more
+ *   precise score from one bounded RecentData JSON initializer already in
+ *   the page. It does not execute that initializer as JavaScript.
+ * - Embedded-score matching checks school/student/person identifiers, the selected
+ *   course/gradebook/term, assignment identity and dates, possible points,
+ *   and displayed score/percentage consistency. Ambiguous or inconsistent
+ *   matches retain visible scores; four-point gradebooks skip this adapter.
+ * - A separate percentage-gradebook adapter can restore precision from an
+ *   exactly linked alternate score card or a validated raw-count ratio. It
+ *   requires a unique assignment, matching denominator, and agreement with
+ *   the displayed score and percentage. Contradictions preserve a previously
+ *   matching baseline. When displayed rounding alone explains a mismatch,
+ *   reconstructed values are labeled approximate; targets use conservative
+ *   lower bounds for untouched original scores. No hidden score is guessed.
+ * - Native regression forecasts are read from existing trend tooltips and
+ *   shown without recalculating or rounding them. Missing, invalid, or
+ *   conflicting forecasts are omitted. No forecast is requested or saved.
+ * - Student/person identity values and embedded records are working data in
+ *   memory, not added to storage or external requests. Saved course keys can
+ *   independently contain school, gradebook, term, section, or year values.
+ * - Posted score values, raw marks, calculated grades/GPAs, hypothetical
+ *   score edits and ranges remain working data. Current features do not add
+ *   these values to saved configuration.
+ *   Scenarios reset when you exit grade testing, leave the page, reload, change
+ *   scope or gradebooks, or a recognized gradebook refresh occurs. Unsaved working
+ *   data in an open or browser-restored page is not securely erased.
+ * - The userscript manager stores configuration under aeries-playground-v1:
+ *   toggles and schedule consent; profile/year labels; course names and keys;
+ *   nicknames, icons, periods, inclusion and Honors/AP choices; colors,
+ *   thresholds and scales; grading policies and incomplete rule-form drafts.
+ *   Saved /4 assignment weights contain assignment IDs, names, categories,
+ *   due dates, and positive multipliers, never scores. Matching is exact
+ *   within the current course; invalid, duplicate, or unmatched weights stay
+ *   inactive. Temporary Counts as changes stay in the current scenario.
+ *   Course discovery can save names/keys automatically when pages are read.
+ * - Replacement rules save source/target assignment names, IDs, categories,
+ *   a hypothetical-reference flag, policy, and optional cap. This includes
+ *   references to hypothetical assignments, but not their entered scores.
+ *   Grading-profile drafts save on edit; added/removed replacement rules save
+ *   automatically. Invalid drafts can leave the last valid policy active.
+ * - Close other Aeries tabs, then pause Playground before switching students
+ *   or years. Check for a storage error. On the intended account, set the
+ *   profile/year and Save settings while paused, then re-enable. Choosing a
+ *   new profile while active can immediately save the current page's courses
+ *   under that label. Profiles are manual organization, not private accounts
+ *   or access controls. Matching identifiers do not select them. Display
+ *   toggles, colors, default thresholds, schedule consent, and the default-off
+ *   Show ungraded assignments preference remain global. The default-on
+ *   Show regression predictions toggle is also global.
+ * - Saved names and references are not anonymized or encrypted by Playground.
+ *   Manager sync/backups can copy them elsewhere. Do not share a settings
+ *   export as generic preferences. Upgrading does not erase older/imported
+ *   fields; a successful clear replaces the stored configuration. Unreadable
+ *   or unsupported configuration blocks ordinary saves so visit defaults do
+ *   not overwrite it. Recover storage access and reload a compatible script,
+ *   or explicitly clear it if clearing succeeds. Malformed saved grading
+ *   policies, replacement rules, or drafts are ignored with a recovery warning;
+ *   malformed assignment-weight data is retained but inactive with a warning.
  *
- * WHAT IS SAVED
- * - GM_getValue and GM_setValue read and write this userscript's storage in
- *   your userscript manager. Saved data includes preferences, profile/year
- *   labels, course names and identifiers, nicknames, icons, period mappings,
- *   honors/AP GPA selections, color thresholds, grading rules, and unfinished
- *   grading-rule forms.
- * - Saved replacement rules also include the referenced assignment names,
- *   identifiers, and categories, plus the replacement policy and score cap.
- *   The script does not save posted grades, hypothetical scores, calculated
- *   results, or a copy of the gradebook page.
- * - Course identifiers and assignment references are not anonymized; saved
- *   data can reveal school and course information. Do not share storage
- *   exports as if they contained only generic display preferences.
- * - Profiles and school years are selected manually. Choose a separate
- *   profile/year before using another student's account or starting a new
- *   school year; the script does not detect those changes automatically.
- *   Course settings/rules use the selected profile/year. Global display
- *   toggles, colors, and default thresholds remain shared across profiles.
- * - Grading-rule forms save automatically, including incomplete drafts;
- *   only complete, valid rules are applied. Replacement rules save when
- *   added or removed. Page exit flushes only a pending save; an idle tab does
- *   not rewrite its old settings on exit. Before saving, the script checks
- *   a reset marker so a tab opened before an in-app clear cannot normally
- *   restore that cleared copy. Ordinary simultaneous edits remain last-write
- *   wins; the manager does not provide an atomic multi-tab transaction here.
- * - Storage is controlled by your userscript manager. Its sync or backup
- *   settings may copy stored data elsewhere; review or disable those settings
- *   if you want it kept on this device.
+ * OTHER OPEN TABS
+ * Each tab keeps a settings copy. Ordinary saves are last-write-wins, with
+ * no live synchronization. Another tab can continue schedule requests or
+ * save an old opt-in after you turn it off elsewhere. Before saving, this
+ * source checks a reset marker and rejects a stale copy when it detects an
+ * in-app clear; this is not immediate revocation or an atomic transaction.
+ * Older code without that check can still rewrite its copy. Page exit only
+ * flushes a pending save, not every idle tab's settings. Reload other tabs
+ * after a clear; close tabs before erasing storage through the manager.
  *
- * OPTIONAL PUBLIC SCHEDULE NETWORK REQUESTS
- * These requests support the optional next-class widget. They are off by
- * default and require you to enable "What class is next (MVHS)" in Settings.
- * An enabled widget inherited from an older install does not grant consent:
+ * OPTIONAL PUBLIC SCHEDULE REQUESTS
+ * The schedule toggle and consent flag start off. An older enabled widget
+ * without the consent flag is forced off. Opt-in permits both schedule
+ * services and the clock check; there is no separate seconds toggle. New
+ * requests start with Playground enabled on a visible dashboard. Hidden tabs
+ * defer refreshes; hiding a tab does not cancel an already-started transfer.
+ * The request helper accepts only these named, constant endpoints:
  * - GET https://mvhs-app-d04d2.firebaseio.com/days.json
  * - GET https://mvhs-app-d04d2.firebaseio.com/weekday-map.json
  * - GET https://mvhs-app-d04d2.firebaseio.com/schedules.json
- *   These retrieve public bell-schedule data used by mvhs.io.
  * - GET https://bell.plus/api/data/mvhs
- *   Retrieves the public MVHS schedule to cross-check bell times.
  * - POST https://bell.plus/timesync
- *   Sends a JSON-RPC clock request with method "timesync" and an ID made from
- *   "aeries-clock-" plus the current timestamp. This POST is a clock check,
- *   not an Aeries grade or account update.
- * No grades, course names, assignment data, profile labels, or account details
- * are included in these requests. The network helper uses anonymous:true
- * to ask the userscript manager to omit cookies and specify public-site
- * Referer values. Anonymous requests do not hide your IP address or ordinary
- * connection information from those services. Requests have timeouts and
- * response-size checks; results are parsed as JSON and checked before use.
- * The final response URL must exactly match the requested endpoint. This
- * rejects unexpected responses; it does not stop a manager from following
- * an HTTP redirect before reporting the final URL. Cookie handling and
- * cancellation also depend on the userscript manager honoring its options.
- * Requests run after opt-in when the widget is enabled on a visible course
- * dashboard. Pausing Playground also stops schedule work.
- * Public schedules and the clock cross-check require same-date data less
- * than five minutes old. Course-to-period matching happens locally.
- * Turn off "What class is next (MVHS)" in Settings to revoke consent, stop
- * refreshes, cancel outstanding requests, and clear the cache in this tab.
- * Reload other open Aeries tabs promptly: they keep their previous settings
- * in memory, can continue requests, and can save the old opt-in again if
- * edited before reloading. Ordinary settings changes do not sync live.
- * Late responses are ignored even if the manager cannot abort a transfer.
- * Cancellation cannot undo a request that already reached a service.
- * Opening a source link visits that service normally; installing or updating
- * a script may separately contact its host through your userscript manager.
+ *   Body: {jsonrpc:"2.0",id:"aeries-clock-"+timestamp,method:"timesync"}.
+ *   The timestamp is Date.now(); this POST checks a public clock, not Aeries.
+ * No grades, assignments, course names, profiles, or account identifiers are
+ * included. Course-to-period matching is local. The after-school countdown
+ * uses the same requests and consent, without another student-data transfer.
  *
- * OPTIONAL KBAR / YOUTUBE PLAYBACK
- * - With Settings closed, press P outside editable controls to create a
- *   hidden YouTube player and request playback. P toggles play/pause. The
- *   player is kept outside the visible layout and adds no page scroll space.
- *   Use Settings > Close KBAR player to unload it. Settings also has a
- *   Play / pause KBAR button and an Open on YouTube fallback link.
- *   Opening the link visits YouTube normally without sending a referrer.
- *   KBAR starts off on every
- *   page load; no playback state is saved.
- * - The iframe uses https://www.youtube-nocookie.com/embed/sasjlpt7zWM
- *   with looping enabled. Its URL contains the video ID, fixed player
- *   options, and https://mvla.aeries.net as the client origin. The
- *   referrer policy sends the site origin, not the full gradebook URL.
- * - The embedded YouTube service makes its own media, advertising, and
- *   other requests. Privacy-enhanced embedding does not make playback
- *   anonymous: YouTube receives ordinary connection information and
- *   playback activity and may use cookies or other browser storage.
- * - No grades, assignments, course names, profiles, or Aeries account
- *   data are included in Playground's player URL or command messages.
- *   The remote player runs inside a cross-origin iframe; Playground
- *   does not inject YouTube's remote scripts into the gradebook itself.
- * - The command bridge checks the exact iframe window and origin. It
- *   uses the embed's internal message transport, which can change;
- *   native YouTube controls and a source link remain available.
- * - Close removes the player and stops playback. Pausing Playground,
- *   clearing saved settings, or leaving the page also removes it.
- *   P pauses playback but leaves the embed loaded. Closing cannot undo
- *   requests already sent or delete storage managed by YouTube.
+ * Requests set Accept: application/json, anonymous:true to request cookie
+ * omission, and public Referer values https://mvhs.io/ or https://bell.plus/mvhs.
+ * The POST also uses Content-Type: application/json. These requests are not
+ * anonymous browsing: services receive IP addresses, timing, and ordinary
+ * connection metadata; the clock ID is explicitly Aeries-related. Cookie
+ * omission, headers, cancellation, and timeouts depend on the manager/browser.
+ *
+ * The code requests 15-second Firebase and 10-second bell.plus timeouts and
+ * uses a local timer to reject stalled requests and ask the manager to abort.
+ * Background tabs or a suspended browser can delay this timer. Tampermonkey
+ * documents that anonymous requests use fetch mode, whose built-in timeout
+ * does not work in Chrome; transfer cancellation still depends on the manager.
+ * Completed responses must be status 200, valid JSON, at most 200,000 JavaScript
+ * characters, and have a finalUrl exactly equal to the requested endpoint.
+ * The size check is after receipt, not a download cap. Requests ask the manager
+ * to reject redirects; managers that ignore that option may follow a redirect
+ * before the final-URL check rejects its response.
+ * Calendar, period, and clock structures are checked before use. In-memory
+ * caches require the same Pacific fetch date and age under five minutes;
+ * this does not prove when a publisher last updated its schedule. Failures
+ * normally retry after a minute, not on every countdown tick. Seconds require
+ * fresh, consistent clock and schedule checks, including any upcoming date;
+ * otherwise the widget uses minutes. The device clock is never changed.
+ * Pausing, successful clearing, page exit, or revoking consent invalidates
+ * requests; late responses are ignored even if manager cancellation fails.
+ *
+ * OPTIONAL KBAR / YOUTUBE
+ * - With Settings closed, P outside editable controls requests play/pause.
+ *   Settings and the manager menu also have playback controls. First use
+ *   creates an iframe; startup creates none. Playback state is never saved.
+ *   KBAR requires Playground enabled and is independent of schedule consent.
+ * - The iframe uses https://www.youtube-nocookie.com/embed/sasjlpt7zWM with
+ *   a constant video ID, fixed looping/player options, and the Aeries origin.
+ *   strict-origin-when-cross-origin permits the site origin as referrer,
+ *   not the full gradebook URL. Playground's player URL and command messages
+ *   include no grades, assignments, course names, profiles, or student IDs.
+ * - Outgoing messages target the exact youtube-nocookie origin. Incoming
+ *   bounded JSON messages must match that origin and the current iframe
+ *   window. The internal player message transport can change or fail.
+ * - YouTube loads its own code/media and potentially ads inside a cross-origin
+ *   iframe, not as scripts in the gradebook's JavaScript realm. The iframe
+ *   has no sandbox attribute. Privacy-enhanced embedding is not anonymous
+ *   or ad-free: YouTube receives connection/playback information and may use
+ *   cookies or other storage. Browser iframe/media requests are outside the
+ *   schedule-only GM request helper and its @connect entries.
+ * - The iframe is offscreen, inert, and excluded from accessibility navigation;
+ *   its native controls stay hidden. Settings supplies a visible Play/Pause/Retry
+ *   control and status from provider messages and local requests; that status
+ *   does not prove audio is audible. Settings > Open on YouTube is a visible
+ *   keyboard-accessible link even if the embed fails.
+ *   It opens a normal YouTube visit with no-referrer/noopener protections,
+ *   without starting or closing the embed. Close an existing player separately.
+ * - P requests pause/resume. Pause or failure leaves the iframe loaded and
+ *   can leave third-party requests running. Settings > Close KBAR player
+ *   unloads it. Pausing Playground, successfully clearing settings, or leaving
+ *   the page also removes it in this tab. Other tabs' players are separate.
+ *   Closing cannot undo requests or delete YouTube-managed storage.
  * - YouTube terms: https://www.youtube.com/t/terms
  *   Google privacy policy: https://policies.google.com/privacy
  *
- * WHY EACH PERMISSION IS REQUESTED
- * - GM_getValue / GM_setValue: load and save the local settings described above.
- * - GM_registerMenuCommand: add the menu shortcut that opens Settings.
- * - GM_xmlhttpRequest: retrieve public schedules and check the clock across
- *   domains. @connect lists the two schedule hosts, without a wildcard.
- *   The manager still grants this capability while the widget is off; opt-in
- *   is enforced by this file's code, not by a separate permission sandbox.
- * The script has no @require dependencies, does not evaluate downloaded
- * scripts in Aeries, and adds no Playground analytics. Schedule responses
- * are data, not executable code. The optional YouTube iframe loads its
- * own third-party code and may show advertising as described above.
- * Browser iframe/media requests do not use GM_xmlhttpRequest or its
- * @connect allowlist. KBAR requires no additional userscript grants.
+ * PERMISSIONS, SAFEGUARDS, AND REVIEW
+ * - GM_getValue / GM_setValue read/write the configuration described above.
+ *   GM_registerMenuCommand adds Settings and KBAR menu commands.
+ *   GM_xmlhttpRequest supplies the optional public schedule/clock requests.
+ *   @connect names two schedule domains without a wildcard in this file.
+ *   Tampermonkey domain permissions also include subdomains; manager settings
+ *   can add permissions. These are broader than the five constant endpoints.
+ *   The grant remains available while schedules are off; consent is enforced
+ *   by this source, not a separate sandbox or a limit on all page requests.
+ * - There are no @require dependencies, Playground analytics endpoints, or
+ *   downloaded scripts evaluated in Aeries by this source. YouTube's iframe
+ *   loads third-party code as described above. Source links are normal visits.
+ * - Playground controls use an unbound form ID and type="button" buttons.
+ *   Inline lab controls stop relevant bubbling events and prevent Enter
+ *   submission. Names/labels use textContent or ordinary text attributes,
+ *   not HTML interpolation. These reduce accidental submissions/injection;
+ *   they do not isolate displayed data from page scripts or other extensions.
+ * - Review GradeDOM, el, labContain, persist, clearSavedSettings,
+ *   serializePlanningRules, saveProfile, requestScheduleJSON,
+ *   scheduleRequestsAllowed, abortScheduleRequests, requestBellPlusClock,
+ *   verifiedBellSeconds, kbar, and kbarShortcut. Repository checks compile
+ *   JavaScript, check basic metadata and supported local documentation links,
+ *   and test those checkers. Synthetic source tests cover calculations,
+ *   parsing, saved settings, UI helpers, public requests, and media state using
+ *   invented fixtures. They do not verify a signed-in Aeries page or installed
+ *   manager/browser/network behavior.
+ * - The license expressly permits complete-source AI, automated, and human
+ *   review, including paid review, without advance permission. Preserve its
+ *   notices and send the script alone, without account access or private data.
+ *   AI/static review is not an independent audit or a guarantee of safety.
  *
- * BUILT-IN SAFEGUARDS AND HOW TO INSPECT THEM
- * - Playground controls are created with a separate, unbound form attribute;
- *   its buttons use type="button". Inline score editors also block their
- *   events from bubbling into Aeries and prevent Enter from submitting.
- * - Displayed names and labels use textContent, not HTML interpolation.
- * - A single request helper uses the five constant endpoints listed above.
- *   The clock payload is constructed inside it from a checked clock ID;
- *   callers cannot supply a URL or arbitrary request body. Each request
- *   checks opt-in, and schedule parsing checks data structures and times.
- * - Bell.plus seconds are shown only when its schedule and clock checks agree
- *   with the primary schedule; otherwise the widget falls back to minutes.
- * - To review the implementation, search for GradeDOM, el, persist,
- *   clearSavedSettings, serializePlanningRules, saveProfile,
- *   scheduleRequestsAllowed, requestScheduleJSON, abortScheduleRequests,
- *   requestBellPlusClock, verifiedBellSeconds, kbar, and kbarShortcut.
- *   KBAR is separate from the schedule request helper.
- * The accompanying custom license explicitly permits giving the complete
- * source to AI tools, automated scanners, or human security auditors,
- * including paid services, without asking permission.
- * Send the script alone, without login details, copied Aeries pages, grades,
- * screenshots, or saved personal data. An AI review is not an independent
- * security audit and does not guarantee safety.
+ * UPDATES AND REPORTING
+ * @downloadURL none requests manual updating; Tampermonkey documents it as
+ * disabling update checks. This metadata is not an inspection of the installed
+ * settings: existing preferences can persist, and other managers can differ.
+ * Check the installed script's update settings and review each replacement
+ * file. Installation and updating can separately contact the source host.
+ * There is no self-updater in this source. Keep one copy enabled.
  *
- * UPDATES AND PAGE ACCESS
- * - @downloadURL none disables automatic updates for a fresh Tampermonkey
- *   install. Existing installs may retain their previous update preferences;
- *   turn off automatic updates for this script in the manager if needed.
- *   Other managers may handle this metadata differently. Review a replacement
- *   file, then install it manually from the official repository.
- * - Reading visible grades and modifying their display are essential to the
- *   features. Local controls avoid submitting Aeries forms, but a page change
- *   can still cause display or compatibility bugs. Disable the script and
- *   reload to return to the original page. A malicious replacement file
- *   could misuse granted access; these safeguards describe this code only.
- *
- * STOPPING THE SCRIPT AND REMOVING SAVED DATA
- * - Turning off "Enable Playground" pauses enhancements, removes the KBAR
- *   player to stop its playback, and keeps saved settings.
- *   Exiting grade testing clears its temporary scenario, not saved policies.
- * - To stop the script completely, disable or remove it in your userscript
- *   manager and reload Aeries. Disabling it does not erase stored data.
- * - "Clear saved settings and pause" in Settings removes saved profiles,
- *   course customizations, grading-rule drafts and replacement rules, resets
- *   preferences, and pauses Playground. It retains only blank paused defaults
- *   and a reset marker. Reload other Aeries tabs afterward; older script code
- *   without the reset-marker check can still save its own copy.
- * - Alternatively, close Aeries tabs and erase this script's storage in your
- *   userscript manager. Neither method removes manager sync or backup copies;
- *   manage those separately if enabled.
- *
- * SHARING EXAMPLES AND REPORTING A PROBLEM
- * Use fictional examples in issues, commits, pull requests, and logs. Do not
- * publish real gradebook page source, copied DOM, grades, student identifiers,
- * identifiable screenshots, cookies, session IDs, or passwords. Browser
- * exports can contain data not visible on screen. Repository ignore rules
- * do not sanitize uploads or remove tracked files or history.
- * For a vulnerability, use "Report a vulnerability" on the repository's
- * Security tab if that private option is available. Otherwise open an issue
- * asking for a private reporting channel, without sensitive details. This
- * file does not enable private reporting or promise a response deadline.
- * If account information was exposed, do not quote or repost it. Notify the
- * affected owner and maintainer privately. Exposed credentials or sessions
- * need to be reset/revoked through their provider; deleting a file alone
- * does not remove Git history, cached copies, or restore account security.
+ * Use fictional examples in issues, commits, pull requests, and logs. Never
+ * share real page source/DOM, student identifiers, grades, identifiable
+ * screenshots, settings exports, passwords, cookies, or session tokens.
+ * Exports can include data invisible on screen; ignore rules do not sanitize
+ * uploads or erase tracked files/history. For vulnerabilities, use "Report
+ * a vulnerability" on the repository Security tab if that private option is
+ * available. Otherwise ask for a private channel in an issue without details,
+ * then wait for a private route before sending the report. Ordinary issues
+ * and comments are public. This comment neither enables private reporting nor
+ * establishes its availability or promises a response time.
+ * If account data was exposed, contact the owner/maintainer privately without
+ * reposting it. Reset credentials/revoke sessions through their provider as
+ * appropriate; deleting a file alone cannot undo an exposure.
  */
 
 /*
+ * BEGIN LICENSE READING EDITION
+ *
+ * Aeries Playground Open Source License, Version 1.0
+ * Restated reading edition - 25 October 2026
+ * Custom identifier: LicenseRef-Aeries-Playground-Open-Source-1.0
+ *
+ * Copyright (c) 2026 sodium-qed
+ *
+ * This edition reorganizes and restates the existing Version 1.0 permissions
+ * and conditions. It explains the current terms and adds no permission,
+ * restriction, license version, or transfer of copyright.
+ *
+ * The complete original grant is included in:
+ * LICENSES/LicenseRef-Aeries-Playground-Open-Source-1.0.txt
+ *
+ * That original text remains authoritative if this restatement differs from it.
+ * The installable userscript contains both this reading edition and the complete
+ * original grant, so a standalone copy carries the terms with it. Section
+ * references below refer to this reading edition; docs/LICENSING.md maps them
+ * to the original seven sections.
+ *
+ * 1. WHAT THE LICENSE COVERS
+ *
+ * The "Software" is the code and accompanying material distributed under this
+ * license. Material expressly supplied under separate terms keeps those terms.
+ * A "Licensor" is a copyright holder offering material under this license;
+ * the permissions come from each Licensor for that Licensor's material.
+ * Copyright remains with the respective holders.
+ *
+ * In this edition, "covered work" means the Software or a copyright-derived
+ * work based on it. The same-license condition concerns that covered material;
+ * it does not take ownership of independent work or change third-party terms.
+ *
+ * 2. PERMISSION FOR EVERYONE, INCLUDING COMMERCIAL USE
+ *
+ * Every Licensor grants everyone a nonexclusive, worldwide, royalty-free
+ * copyright license to use, reproduce, modify, create derivative works of,
+ * display, perform, and distribute the licensed material, in source or other
+ * forms, subject to these conditions. The grant is perpetual and cannot be
+ * revoked except for breach under the correction procedure in section 9.
+ *
+ * You may exercise these permissions for any purpose, including a commercial
+ * purpose. They apply to every person and organization, every field of activity,
+ * and every technology. They continue to apply when the Software is extracted
+ * from this project, renamed, used alone, or included in another distribution.
+ *
+ * No separate signature, registration, advance approval, or payment to a
+ * Licensor is required.
+ *
+ * 3. PRIVATE USE, CHANGES, AND NOTICES
+ *
+ * You may download, install, run, read, inspect, analyze, copy, and change the
+ * Software for personal, educational, business, or other purposes. You may keep
+ * backups, move copies between your devices, and store them in a private cloud.
+ * You do not have to publish private changes or send them to a Licensor.
+ *
+ * Keep the existing copyright, attribution, license, and third-party notices
+ * in copies. Do not misrepresent the Software's origin or claim that a Licensor
+ * approved your modifications.
+ *
+ * Merely running the Software, including a modified version used to provide a
+ * service, does not require a public release of private changes. Giving someone
+ * a copy is distribution even when the transfer is private; sections 5 and 6
+ * explain the conditions that apply to those copies.
+ *
+ * 4. COMPLETE-SOURCE AI, SCANNER, AND HUMAN REVIEW
+ *
+ * You may provide the COMPLETE source code, including privately modified copies,
+ * to ChatGPT, any other AI service or model, automated scanners, and human
+ * reviewers for explanation, analysis, debugging, testing, or security auditing.
+ * You may upload the entire source for these purposes. Paid reviewers and
+ * commercial review services are permitted without asking a Licensor.
+ *
+ * Each Licensor directly permits reviewers, service providers, and their
+ * processors to receive, copy, store, process, and analyze the submitted code;
+ * make working changes for the review; produce results; and retain review
+ * records. They may return reviewed code, patches, and proposed changes to the
+ * person requesting review. No separate signature or permission is needed.
+ *
+ * You and the reviewers may publish findings, explanations, and security reports,
+ * including relevant code excerpts. Independently created findings, reports,
+ * and AI outputs do not acquire this license merely because the Software was
+ * reviewed. Copied or derived material remains covered to the extent copyright
+ * applies, while the independent remainder does not.
+ *
+ * Keep the notices when supplying source for review. Private review does not
+ * require public disclosure of submitted code, private modifications, or review
+ * records. Distribution of Software or modified copies still follows sections
+ * 5 and 6: source access is for recipients, not compulsory publication to
+ * everyone.
+ *
+ * These express review permissions do not narrow the general grant in section 2.
+ * They concern the Software, not private account data or other material that
+ * a Licensor does not own.
+ *
+ * 5. SHARING, SELLING, AND MODIFYING COPIES
+ *
+ * You may share, mirror, publish, sell, rent, or otherwise distribute unchanged
+ * or modified copies, alone or in a bundle. Public forks and releases of modified
+ * versions are permitted. You may charge for copies, access, support, or services
+ * without a royalty or separate permission from a Licensor.
+ *
+ * When you distribute the Software or a covered derivative work:
+ *
+ * a. Include the complete original Version 1.0 license and keep the existing
+ *    copyright, attribution, and third-party notices. Existing license notices
+ *    must also be kept as described in section 3. You may add accurate notices
+ *    for your own contributions.
+ *
+ * b. Identify modified versions as modified. Give a brief description of the
+ *    changes and their dates. Do not present them as an official release or
+ *    imply a Licensor's endorsement.
+ *
+ * c. License the covered work, including your modifications, under the same
+ *    Version 1.0 terms. Every recipient automatically receives the license
+ *    permissions directly from the relevant copyright holders. Do not impose
+ *    additional legal or contractual restrictions on exercising those rights.
+ *    A recipient who paid for a copy may still share it further.
+ *
+ * d. Give every recipient the complete corresponding source for the covered
+ *    work, including your modifications, using the delivery options in section 6.
+ *
+ * 6. WHAT SOURCE TO PROVIDE AND HOW TO PROVIDE IT
+ *
+ * Complete corresponding source is the preferred form for changing the version
+ * you distribute. It includes your modifications and any project-specific files
+ * or scripts needed to build, install, and run that version. Deliberately
+ * obfuscated code, minified code, and generated intermediate output do not
+ * substitute for that preferred form.
+ *
+ * General-purpose tools and unchanged third-party dependencies need not be
+ * included if they are ordinarily available separately. Their own license
+ * terms still apply.
+ *
+ * You may include the complete corresponding source with the copy, or give
+ * clear instructions for obtaining it without an additional charge through a
+ * readily accessible means. Maintain that means for as long as you distribute
+ * the version. An unchanged source distribution that already contains the
+ * complete corresponding source and license satisfies this requirement.
+ *
+ * The obligation is to provide source access to recipients. It does not require
+ * making private modifications or the source available to everyone.
+ *
+ * 7. INDEPENDENT WORK, SEPARATE TERMS, AND OTHER RIGHTS
+ *
+ * Independent software and material do not have to adopt this license merely
+ * because they are bundled with the Software, run alongside it, communicate
+ * with it, or are used to review it. Separately licensed third-party material
+ * keeps its own terms and notices.
+ *
+ * The license does not restrict independently written implementations, ideas,
+ * facts, or other material outside copyright protection. It does not limit
+ * fair use, fair dealing, or other rights and exceptions provided by law.
+ *
+ * No trademark rights or permission to imply endorsement are granted.
+ *
+ * 8. EARLIER COPIES AND OTHER VALID LICENSES
+ *
+ * Valid permissions already received for earlier copies remain available,
+ * including permissions under MIT where they were actually granted. This
+ * license does not revoke or replace those permissions and does not apply
+ * automatically to earlier repository history. You may rely on another valid
+ * license for the copy and material it covers.
+ *
+ * This reading edition preserves Version 1.0. It neither applies new terms to
+ * someone else's contribution nor changes the grants attached to earlier tags,
+ * release assets, or downloaded copies.
+ *
+ * 9. BREACH, WRITTEN NOTICE, AND CORRECTION
+ *
+ * If you breach the terms, a Licensor may notify you in writing. Your rights
+ * under this license in that Licensor's material end if you do not correct the
+ * breach within 30 days after receiving the notice. Correction includes ending
+ * noncompliant distribution and taking reasonable steps to remedy the breach.
+ *
+ * Compliant recipients retain their own directly granted rights; your breach
+ * does not terminate theirs. Rights you independently hold under another
+ * license or under law remain unaffected.
+ *
+ * 10. WARRANTY AND LIABILITY
+ *
+ * To the extent applicable law permits, the Software comes "as is," without
+ * warranties of any kind. To the same extent, no Licensor is liable for loss
+ * or damage arising from use of the Software or this license. Rights and
+ * liability that applicable law does not allow to be excluded are not excluded.
+ *
+ * LICENSE IDENTITY
+ *
+ * This is a custom copyleft license. Its name and custom LicenseRef identifier
+ * do not claim OSI approval, inclusion in the SPDX License List, or compatibility
+ * with another license. See docs/LICENSING.md for practical examples, the
+ * original-section map, and the distinction between copyright and ownership
+ * of a repository or a copy.
+ *
+ * END LICENSE READING EDITION
+ *
+ * BEGIN ORIGINAL VERSION 1.0 LICENSE
+ *
  * Aeries Playground Open Source License, Version 1.0
  *
  * Copyright (c) 2026 sodium-qed
@@ -364,6 +619,8 @@
  * for loss or damage arising from use of the Software or this license. Nothing
  * here excludes liability or rights that applicable law does not allow to be
  * excluded.
+ *
+ * END ORIGINAL VERSION 1.0 LICENSE
  */
 
 (() => {
@@ -460,13 +717,17 @@ const GradeMath = (() => {
       const included = assignment.included !== false;
       const possible = parseNumber(assignment.possible);
       const earned = assignment.earned === null ? null : parseNumber(assignment.earned);
+      const multiplier = assignment.multiplier === undefined ? 1 : parseNumber(assignment.multiplier);
+      if (included && (multiplier === null || multiplier <= 0)) {
+        return emptyResult(`"${name}" needs a positive assignment weight. Use Count to exclude it.`);
+      }
       if (included && (possible === null || possible <= 0)) {
         return emptyResult(`"${name}" needs positive possible points. Zero-point extra credit requires a separate grading policy.`);
       }
       if (included && assignment.earned !== null && (earned === null || earned < 0)) {
         return emptyResult(`"${name}" needs nonnegative earned points, or an ungraded (blank) score.`);
       }
-      originals.set(id, { id, name, category, included, earned, possible });
+      originals.set(id, { id, name, category, included, earned, possible, multiplier });
     }
 
     const normalizedRules = [];
@@ -495,7 +756,8 @@ const GradeMath = (() => {
       normalizedRules.push({ sourceId, targetId, onlyIfHigher, capPercent });
     }
 
-    // The assessment counts normally and may also improve earlier scores.
+    // A scored, included source still counts normally. Its percentage can
+    // replace a target score without changing the target's possible points.
     const effective = new Map([...originals].map(([id, row]) => [id,
       {...row,originalEarned:row.earned,replacementSourceId:null,counted:row.included&&row.earned!==null}]));
     const winningReplacements = new Map();
@@ -539,11 +801,18 @@ const GradeMath = (() => {
       const category = categoryMap.get(row.category) || {
         name: row.category, earned: 0, possible: 0, percent: null, weight: null
       };
-      category.earned += row.earned;
-      category.possible += row.possible;
+      // Scores and replacement percentages stay on their original scale.
+      // Only the target assignment's contribution receives its multiplier.
+      row.countedEarned = row.earned * row.multiplier;
+      row.countedPossible = row.possible * row.multiplier;
+      if (!Number.isFinite(row.countedEarned) || !Number.isFinite(row.countedPossible) || row.countedPossible <= 0) {
+        return emptyResult('These assignment weights are too large or small to calculate reliably.');
+      }
+      category.earned += row.countedEarned;
+      category.possible += row.countedPossible;
       categoryMap.set(row.category, category);
-      totalEarned += row.earned;
-      totalPossible += row.possible;
+      totalEarned += row.countedEarned;
+      totalPossible += row.countedPossible;
       usedCount += 1;
     }
     if (![totalEarned, totalPossible].every(Number.isFinite)) {
@@ -647,7 +916,7 @@ const GradeMath = (() => {
     const highResult = evaluate(lastIndex);
     if (highResult.error) return highResult;
     if (!meetsTarget(highResult.value)) return { ...highResult, status: 'unreachable' };
-    // Positive weights, original-score replacements, and score limits make
+    // Nonnegative weights, original-score replacements, and score limits make
     // this grade nondecreasing in the selected score. Integer binary search
     // includes both 0 and the largest allowed multiple without scanning them.
     let low = 0, high = lastIndex;
@@ -734,39 +1003,119 @@ const GradeMath = (() => {
     });
   }
 
+  // Native-page rounding bounds describe uncertain displayed scores, never
+  // invented hidden values. Edited scenario scores deliberately omit bounds.
+  function roundingEndpoint(assignments, endpoint = 'low') {
+    return assignments.map(a => {
+      const b=a.pointBounds;
+      if(!a.included || a.earned===null || !Array.isArray(b) || b.length!==2
+        || !b.every(Number.isFinite) || b[0]<0 || b[0]>b[1])return {...a};
+      return {...a,earned:b[endpoint==='high'?1:0]};
+    });
+  }
+  function displayTolerance(decimals) {
+    const places=decimals===undefined?2:decimals;
+    return Number.isInteger(places)&&places>=0?Math.max(0.011,0.5*10**-places+1e-9):null;
+  }
+  function reconcileDisplayRounding(assignments,rules,posted) {
+    if(rules.averageMaximum || !Array.isArray(posted.categories) || !posted.categories.length)return null;
+    // Invalid supplied metadata cannot widen an otherwise rejected baseline.
+    if(assignments.some(a=>a.pointBounds!==undefined && (!Array.isArray(a.pointBounds) || a.pointBounds.length!==2
+      || !a.pointBounds.every(Number.isFinite) || a.pointBounds[0]<0 || !Number.isFinite(a.earned)
+      || a.pointBounds[0]>a.pointBounds[1])))return null;
+    const lowRows=roundingEndpoint(assignments),highRows=roundingEndpoint(assignments,'high');
+    const count=assignments.filter((a,i)=>a.earned!==lowRows[i].earned || a.earned!==highRows[i].earned).length;
+    if(!count)return null;
+    const low=calculate(lowRows,rules),high=calculate(highRows,rules);
+    if(low.error || high.error || low.value===null || high.value===null)return null;
+    const lower=new Map(low.categories.map(c=>[c.name,c])),upper=new Map(high.categories.map(c=>[c.name,c]));
+    const between=(v,l,h,t)=>[v,l,h,t].every(Number.isFinite) && v>=l-t && v<=h+t;
+    const seen=new Set(),constrained=[];
+    for(const category of posted.categories){
+      if(!category || typeof category!=='object' || Array.isArray(category) || seen.has(category.name))return null;
+      seen.add(category.name);
+      const l=lower.get(category.name),h=upper.get(category.name);
+      // Display uncertainty never explains missing assignments/denominators.
+      if(!Number.isFinite(category.possible) || Math.abs((l?.possible??0)-category.possible)>0.011
+        || Math.abs((h?.possible??0)-category.possible)>0.011)return null;
+      const places=category.earnedDecimals===undefined?2:category.earnedDecimals;
+      if(!Number.isInteger(places) || places<0)return null;
+      const tolerance=0.5*10**-Math.max(2,places)+1e-9;
+      if(!between(category.earned,l?.earned??0,h?.earned??0,tolerance))return null;
+      if(l&&h)constrained.push({...l,low:Math.max(l.earned,category.earned-tolerance),high:Math.min(h.earned,category.earned+tolerance)});
+      lower.delete(category.name);upper.delete(category.name);
+    }
+    const tolerance=displayTolerance(posted.officialDecimals);
+    // Apply configured final-grade rounding to both endpoints, just as the
+    // exact public reconciliation does, without rounding the impact model.
+    // Tighten overall bounds with displayed category totals. Independent
+    // point intervals alone must not accept a contradictory overall grade.
+    const weightTotal=constrained.reduce((sum,c)=>sum+(c.weight??0),0);
+    const aggregate=key=>rules.mode==='weighted'
+      ?constrained.reduce((sum,c)=>sum+c[key]/c.possible*100*(c.weight/weightTotal),0)
+      :constrained.reduce((sum,c)=>sum+c[key],0)/low.totalPossible*100;
+    const constrainedLow=Math.max(low.value,aggregate('low')),constrainedHigh=Math.min(high.value,aggregate('high'));
+    if(!Number.isFinite(constrainedLow)||!Number.isFinite(constrainedHigh)||constrainedLow>constrainedHigh)return null;
+    const lowValue=roundPercent(constrainedLow,rules),highValue=roundPercent(constrainedHigh,rules);
+    if(lower.size || upper.size || tolerance===null || !between(posted.official,lowValue,highValue,tolerance))return null;
+    return {count,lowValue:low.value,highValue:high.value};
+  }
+
   function fromAeries(assignments, rules, options = {}) {
     const fail=error=>({model:null,result:null,error});
+    if(!Array.isArray(assignments))return fail('Assignments must be a list.');
+    if(assignments.some(a=>!a || typeof a!=='object' || Array.isArray(a)))return fail('Each assignment must be an object.');
+    if(!options || typeof options!=='object' || Array.isArray(options))return fail('Reconciliation options must be an object.');
     if(options.partial)return fail('Show all assignments to calculate impacts; the missing-only filter is on.');
-    if(!rules || !Array.isArray(rules.categories) || !rules.categories.length)return fail('Impact estimates need the category totals shown by Aeries.');
-    const model={assignments:assignments.map(a=>({id:a.id,name:a.name,category:a.category,earned:a.earned,possible:a.possible,included:a.included})),
-      rules:{mode:rules.mode,weights:{...rules.weights},averageMaximum:rules.averageMaximum??null,scoreFloor:rules.scoreFloor??null,scoreCeiling:rules.scoreCeiling??null,replacements:rules.replacements===undefined?[]:rules.replacements},
+    if(!rules || typeof rules!=='object' || Array.isArray(rules) || !Array.isArray(rules.categories) || !rules.categories.length)return fail('Impact estimates need the category totals shown by Aeries.');
+    const averageMaximum=rules.averageMaximum==null?null:parseNumber(rules.averageMaximum);
+    if(rules.averageMaximum!=null && (averageMaximum===null || averageMaximum<=0))return fail('Enter a positive average-scale maximum.');
+    const model={assignments:assignments.map(a=>({id:a.id,name:a.name,category:a.category,earned:a.earned,possible:a.possible,included:a.included,multiplier:a.multiplier===undefined?1:a.multiplier,pointBounds:a.pointBounds})),
+      rules:{mode:rules.mode,weights:{...rules.weights},averageMaximum,scoreFloor:rules.scoreFloor??null,scoreCeiling:rules.scoreCeiling??null,replacements:rules.replacements===undefined?[]:rules.replacements,
+        rounding:rules.rounding,roundingDecimals:rules.roundingDecimals},
       confirmed:true,source:'aeries',updatedAt:null};
     const result=calculate(model.assignments,model.rules);
     if(result.error)return fail(result.error);
-    if(result.value===null)return fail(result.usedCount>0&&model.rules.mode==='weighted'
+    if(result.value===null&&!options.allowEmpty)return fail(result.usedCount>0&&model.rules.mode==='weighted'
       ?'Only 0% categories have graded assignments. There is no counted grade yet.'
       :'No graded assignments yet; impacts appear when scores are posted.');
     const actual=new Map(result.categories.map(c=>[c.name,c]));
     const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=0.011;
+    // Retain the existing hundredth-scale allowance while respecting coarser
+    // labels. Invalid precision metadata must never turn a comparison into NaN.
+    const mismatch=error=>{
+      const rounding=reconcileDisplayRounding(model.assignments,model.rules,rules);
+      return rounding?{model,result,error:null,rounding}:fail(error);
+    };
     for(const reported of rules.categories){
+      if(!reported || typeof reported!=='object' || Array.isArray(reported))return fail('Aeries category totals are not readable yet.');
       const seen=actual.get(reported.name);
-      if(rules.averageMaximum && reported.unit==='average'){
+      if(averageMaximum!==null && reported.unit==='average'){
+        if(options.allowEmpty && result.value===null && !seen && reported.grade===null)continue;
         // Average gradebooks may publish 0 as the points denominator. Check
         // their displayed category averages in the same units instead.
-        const average=seen?seen.percent*rules.averageMaximum/100:0;
-        const tolerance=Math.max(0.011,0.5*10**-(reported.decimals??2)+1e-9);
-        if(reported.grade===null || !Number.isFinite(average) || Math.abs(average-reported.grade)>tolerance)
+        const average=seen?seen.percent*averageMaximum/100:0;
+        const tolerance=displayTolerance(reported.decimals);
+        if(!Number.isFinite(reported.grade) || !Number.isFinite(average) || tolerance===null || Math.abs(average-reported.grade)>tolerance)
           return fail('Assignment averages do not match Aeries yet. Show all assignments for this grading period.');
-      }else if(!close(seen?.earned??0,reported.earned) || !close(seen?.possible??0,reported.possible))return fail('Assignment totals do not match Aeries yet. Show all assignments for this grading period; impacts will appear when the totals agree.');
+      }else if(!close(seen?.earned??0,reported.earned) || !close(seen?.possible??0,reported.possible))return mismatch('Assignment totals do not match Aeries yet. Show all assignments for this grading period; impacts will appear when the totals agree.');
       actual.delete(reported.name);
     }
     if(actual.size)return fail('Some assignment categories are missing from the Aeries totals.');
-    const displayedValue=rules.averageMaximum && rules.officialUnit==='average'?result.value*rules.averageMaximum/100:result.value;
-    const officialTolerance=rules.officialUnit==='average'?Math.max(0.011,0.5*10**-(rules.officialDecimals??2)+1e-9):0.011;
-    if(!Number.isFinite(rules.official) || Math.abs(displayedValue-rules.official)>officialTolerance)return fail('The calculated grade does not match the displayed Aeries grade. This class may use additional grading rules.');
+    // The weight map can preview ungraded work after empty totals reconcile.
+    // All ordinary grade and impact callers still require a counted grade.
+    if(options.allowEmpty && result.value===null && (rules.official===null || rules.official===0))return {model,result,error:null};
+    // Saved simulation rules may explain a posted total, but only original
+    // posted assignments reach this check. Keep result.value unrounded so
+    // impacts and the arithmetic breakdown retain their existing semantics.
+    const rounded=roundPercent(result.value,model.rules);
+    if(rounded===null)return fail('Choose a valid rounding rule and its decimal places.');
+    const displayedValue=averageMaximum!==null && rules.officialUnit==='average'?rounded*averageMaximum/100:rounded;
+    const officialTolerance=displayTolerance(rules.officialDecimals);
+    if(!Number.isFinite(rules.official) || !Number.isFinite(displayedValue) || officialTolerance===null || Math.abs(displayedValue-rules.official)>officialTolerance)return mismatch('The calculated grade does not match the displayed Aeries grade. This class may use additional grading rules.');
     return {model,result,error:null};
   }
-  return { calculate, impacts, format, parseNumber, fromAeries, roundPercent, solveTarget, calculateRange, calculateRanges, convertRawScore };
+  return { calculate, impacts, format, parseNumber, fromAeries, roundPercent, solveTarget, calculateRange, calculateRanges, convertRawScore, roundingEndpoint };
 })();
 
 /* Read-only adapters. This module never requests data or submits a page form. */
@@ -974,7 +1323,7 @@ const GradeDOM = (() => {
       if (mapped[name] < -1 || mapped[name] >= width) mapped[name] = -1;
     }
     if (mapped.name < 0 || mapped.earned < 0 || mapped.possible < 0) {
-      return { assignments, issues: ['Map an assignment name, earned points, and possible points before importing. A combined score column can serve as both point columns.'] };
+      return { assignments, issues: ['Assignment-name, earned-point, and possible-point columns must be identified before these rows can be read. A combined score column can serve as both point columns.'] };
     }
     const occurrences = new Map();
     let ungradedCount = 0, excludedCount = 0, shapeCount = 0, duplicateIdCount = 0;
@@ -1029,8 +1378,8 @@ const GradeDOM = (() => {
     }
     if (ungradedCount) issues.push(`${ungradedCount} row(s) lack a usable numeric score or possible points and will be excluded; no missing score was converted to zero.`);
     if (excludedCount) issues.push(`${excludedCount} explicitly excluded or excused row(s) will not count.`);
-    if (shapeCount) issues.push(`${shapeCount} merged, nested, or incomplete row(s) were skipped. Check the table preview before confirming.`);
-    if (duplicateIdCount) issues.push('Repeated assignment IDs were kept as separate rows. Verify they are distinct assignments before confirming.');
+    if (shapeCount) issues.push(`${shapeCount} merged, nested, or incomplete row(s) were skipped. Check whether the remaining rows represent the complete assignment list.`);
+    if (duplicateIdCount) issues.push('Repeated assignment IDs were kept as separate rows. Verify that they represent distinct assignments.');
     if (!assignments.length) issues.push('No assignment rows could be read with this mapping.');
     return { assignments, issues };
   }
@@ -1055,7 +1404,7 @@ const GradeDOM = (() => {
     return grade;
   }
   function readAeriesRules(root = document) {
-    const weights={}, categories=[];
+    const weights=Object.create(null), categories=[];
     let official=null,officialUnit=null,officialDecimals=2;
     const fourPoint=isFourPointCourse(currentCourse(root)?.title||'');
     for(const row of root.querySelectorAll('tr[id*="DataSummary"][id$="_trSummary"]')){
@@ -1066,7 +1415,7 @@ const GradeDOM = (() => {
       if(/^total$/i.test(name)){official=grade.value;officialUnit=grade.unit;officialDecimals=grade.decimals;continue;}
       if(!name)continue;
       if(pct.value!==null)weights[name]=pct.value;
-      categories.push({name,earned:parseScalar(cleanText(row.querySelector('[id$="_tdPTS"]'))),possible:parseScalar(cleanText(row.querySelector('[id$="_tdMX"]'))),
+      categories.push({name,earned:parseScalar(cleanText(row.querySelector('[id$="_tdPTS"]'))),earnedDecimals:(cleanText(row.querySelector('[id$="_tdPTS"]')).split('.')[1]||'').length,possible:parseScalar(cleanText(row.querySelector('[id$="_tdMX"]'))),
         grade:grade.value,unit:grade.unit,decimals:grade.decimals});
     }
     const averageMaximum=fourPoint || officialUnit==='average'?4:null;
@@ -1154,6 +1503,186 @@ const GradeDOM = (() => {
     const rawScoreCells=uniqueLocations.filter(node=>!uniqueLocations.some(other=>other!==node && node.contains(other)));
     return {rawEarned:earnedValues.size===1?[...earnedValues][0]:null,rawPossible:[...totals][0],rawScoreCells};
   }
+  function parseRecentData(scriptText) {
+    // Read only the JSON literal Aeries embeds for its recent-items search.
+    // Never evaluate page JavaScript, including a non-JSON initializer.
+    const declarations=[...String(scriptText).matchAll(/^\s*(?:var|let|const)\s+RecentData\s*=\s*/gm)];
+    if(declarations.length!==1)return null;
+    const start=declarations[0].index+declarations[0][0].length;
+    if(scriptText[start]!=='[')return null;
+    let depth=0,quoted=false,escaped=false;
+    for(let i=start;i<scriptText.length && i-start<2000000;i++){
+      const ch=scriptText[i];
+      if(quoted){
+        if(escaped)escaped=false;
+        else if(ch==='\\')escaped=true;
+        else if(ch==='"')quoted=false;
+        continue;
+      }
+      if(ch==='"'){quoted=true;continue;}
+      if(ch==='[')depth++;
+      if(ch===']')depth--;
+      if(depth===0){
+        if(!/^\s*;/.test(scriptText.slice(i+1)))return null;
+        try {
+          const data=JSON.parse(scriptText.slice(start,i+1));
+          return Array.isArray(data) && data.length<=10000?data:null;
+        } catch { return null; }
+      }
+    }
+    return null;
+  }
+  function embeddedScoreKey(number,name,category,assigned,due) {
+    return JSON.stringify([number,cleanText(name),cleanText(category),assigned,due]);
+  }
+  function readEmbeddedScores(root = document) {
+    const scores=new Map(),course=currentCourse(root);
+    if(!course || isFourPointCourse(course.title))return scores;
+    const identity=['SC','SN','PID'].map(key=>{
+      const fields=root.querySelectorAll(`input[id="ctl00_${key}"]`);
+      return fields.length===1?String(fields[0].value).trim():'';
+    });
+    const [school,student,person]=identity;
+    if(identity.some(value=>!/^\d+$/.test(value)) || school!==course.school)return scores;
+    const sources=[...root.querySelectorAll('script:not([src])')].filter(script=>
+      !script.closest(OWNED) && /^\s*(?:var|let|const)\s+RecentData\s*=/m.test(script.textContent||''));
+    if(sources.length!==1)return scores;
+    const records=parseRecentData(sources[0].textContent||'');
+    if(!records)return scores;
+    const belongs=record=>record && typeof record==='object' && !Array.isArray(record)
+      && String(record.STUSC)===school && String(record.STUSN)===student
+      && typeof record.Details==='string' && record.Details.split('^')[0]===person;
+    // Assignment records have no gradebook ID. Require an unambiguous Classes
+    // record connecting this exact course title to the selected gradebook.
+    // Abbreviated or duplicated course names deliberately keep visible scores.
+    const classes=records.filter(record=>belongs(record) && record.Section==='Classes' && cleanText(record.Title)===course.title);
+    if(classes.length!==1 || typeof classes[0].PageURL!=='string')return scores;
+    try {
+      const page=new URL(classes[0].PageURL.replace(/&amp;/g,'&'),'https://aeries.invalid/');
+      const one=(url,key,value)=>url.searchParams.getAll(key).length===1 && url.searchParams.get(key)===value;
+      if(!one(page,'SC',school) || !one(page,'SN',student) || page.searchParams.getAll('ReturnPage').length!==1)return scores;
+      const target=new URL(page.searchParams.get('ReturnPage').replace(/&amp;/g,'&'),'https://aeries.invalid/');
+      if(!/\/Widgets\/ClassSummary\/RedirectToGradebook$/i.test(target.pathname)
+        || !one(target,'GradebookNumber',course.gradebook) || !one(target,'Term',course.term) || !one(target,'SC',school))return scores;
+    } catch { return scores; }
+    const numbers=new Map();
+    for(const record of records){
+      if(!belongs(record) || record.Section!=='RecentAssignments' || typeof record.Title!=='string')continue;
+      const fields=record.Details.split('^'),title=cleanText(record.Title).match(/^(\d+)\s+(.+)$/);
+      if(fields.length!==7 || !title || cleanText(fields[3])!==course.title)continue;
+      const number=title[1],assigned=parseDueDate(fields[1]),due=parseDueDate(fields[2]);
+      numbers.set(number,(numbers.get(number)||0)+1);
+      if(!assigned || !due || !cleanText(fields[4]))continue;
+      const key=embeddedScoreKey(number,title[2],fields[4],assigned,due);
+      const earned=parseScalar(fields[5]),percent=parseScalar(fields[6]);
+      const value=earned!==null && earned>=0 && percent!==null && percent>=0?{number,earned,percent,percentText:cleanText(fields[6])}:null;
+      scores.set(key,scores.has(key)?null:value);
+    }
+    for(const [key,value] of scores)if(!value || numbers.get(value.number)!==1)scores.delete(key);
+    return scores;
+  }
+  function readAssignedDate(row,cardRow) {
+    const dates=new Set();
+    for(const source of [row,cardRow].filter(Boolean)){
+      for(const label of source.querySelectorAll('.details-title,.TextSubSection')){
+        if(label.closest(OWNED) || !/^Date Assigned:$/i.test(cleanText(label)))continue;
+        let text='';
+        for(let node=label.nextSibling;node && node.nodeType===3;node=node.nextSibling)text+=node.textContent;
+        const match=cleanText(text).match(/^(\d{1,2}\/\d{1,2}\/\d{4})(?:\s|$)/);
+        const date=match?parseDueDate(match[1]):'';
+        if(!date)return '';
+        dates.add(date);
+      }
+    }
+    return dates.size===1?[...dates][0]:'';
+  }
+  function roundsToPosted(value,text,minimumDecimals=0) {
+    const posted=parseScalar(text);
+    if(posted===null || !Number.isFinite(value))return false;
+    const decimals=Math.max(minimumDecimals,(cleanText(text).split('.')[1]||'').length);
+    return decimals<=15 && Number(value.toFixed(decimals))===posted;
+  }
+  function restoreEmbeddedPrecision(assignments,scores,rules) {
+    if(rules.averageMaximum || !scores.size)return 0;
+    const ids=new Map();
+    for(const assignment of assignments)ids.set(assignment.id,(ids.get(assignment.id)||0)+1);
+    let restored=0;
+    for(const assignment of assignments){
+      if(!assignment.included || assignment.status!=='graded' || !(assignment.possible>0) || ids.get(assignment.id)!==1)continue;
+      const number=assignment.id.slice('aeries:'.length);
+      const assigned=readAssignedDate(assignment.sourceRow,assignment.sourceRows[1]);
+      if(!assigned || !assignment.dueDate)continue;
+      const precise=scores.get(embeddedScoreKey(number,assignment.name,assignment.category,assigned,assignment.dueDate));
+      if(!precise)continue;
+      // Aeries strips trailing zeros but renders ordinary point scores to at
+      // least two-place precision. Only accept a numeric score on that scale.
+      const scoreText=cleanText(assignment.sourceCell).split('/')[0].trim();
+      if(!roundsToPosted(precise.earned,scoreText,2))continue;
+      const percent=precise.earned/assignment.possible*100;
+      const posted=parseGrade(cleanText(assignment.sourceRow.querySelector('[id$="_tdPerc"]')));
+      if(posted.unit!=='percent' || posted.value===null || posted.decimals>15
+        || Number(percent.toFixed(posted.decimals))!==posted.value
+        || !roundsToPosted(percent,precise.percentText))continue;
+      const changed=assignment.earned!==precise.earned;
+      assignment.earned=precise.earned;assignment.precisionSource='embedded';
+      // Raw-count metadata stays as displayed: the refresh guard uses it to
+      // recognize old rows during a course switch. labDraft preserves these
+      // precise points and derives a raw equivalent when the two disagree.
+      if(changed)restored++;
+    }
+    return restored;
+  }
+  function restoreRowPrecision(assignments,rules) {
+    if(rules.averageMaximum)return 0;
+    const ids=new Map();
+    for(const a of assignments)ids.set(a.id,(ids.get(a.id)||0)+1);
+    const changes=[],before=GradeMath.fromAeries(assignments,rules);
+    let restored=0;
+    for(const a of assignments){
+      if(a.precisionSource || !a.included || a.status!=='graded' || !(a.possible>0) || ids.get(a.id)!==1)continue;
+      const scoreText=cleanText(a.sourceCell).split('/')[0].trim();
+      const posted=parseGrade(cleanText(a.sourceRow?.querySelector('[id$="_tdPerc"]')));
+      const matches=value=>Number.isFinite(value) && value>=0 && roundsToPosted(value,scoreText,2)
+        && posted.unit==='percent' && posted.value!==null && posted.decimals<=15
+        && Number((value/a.possible*100).toFixed(posted.decimals))===posted.value;
+      // These cells are linked to this row by Aeries' exact element ID, not
+      // by course-title guesses or whichever item happens to be recent.
+      const cards=(a.sourceCells||[]).filter(cell=>cell!==a.sourceCell).map(cell=>parsePair(cleanText(cell)))
+        .filter(pair=>pair && pair.possible===a.possible && pair.earned!==a.earned && matches(pair.earned));
+      const values=[...new Set(cards.map(pair=>pair.earned))];
+      if(values.length===1){changes.push({a,earned:a.earned});a.earned=values[0];a.precisionSource='card';restored++;continue;}
+      if(values.length>1)continue;
+      if(!Number.isFinite(a.rawEarned) || a.rawEarned<0 || !(a.rawPossible>0) || !Number.isFinite(a.rawPossible))continue;
+      const value=a.rawEarned/a.rawPossible*a.possible;
+      if(value===a.earned || !matches(value))continue;
+      changes.push({a,earned:a.earned});a.earned=value;a.precisionSource='raw';restored++;
+    }
+    // A point override or stale alternate view can resemble a rounded score.
+    // Never replace a matching baseline with a contradictory alternate value.
+    if(!before.error && GradeMath.fromAeries(assignments,rules).error){
+      for(const {a,earned} of changes){a.earned=earned;delete a.precisionSource;restored--;}
+    }
+    return restored;
+  }
+  function attachDisplayBounds(assignments,rules) {
+    if(rules.averageMaximum)return;
+    for(const a of assignments){
+      if(a.precisionSource || !a.included || a.status!=='graded' || !(a.possible>0))continue;
+      const text=cleanText(a.sourceCell).split('/')[0].trim(),shown=parseScalar(text);
+      if(shown===null || shown!==a.earned)continue;
+      const decimals=Math.max(2,(text.split('.')[1]||'').length);
+      if(decimals>15)continue;
+      const half=0.5*10**-decimals;
+      let low=Math.max(0,shown-half),high=shown+half;
+      const percent=parseGrade(cleanText(a.sourceRow?.querySelector('[id$="_tdPerc"]')));
+      if(percent.unit==='percent' && percent.value!==null && percent.decimals<=15){
+        const margin=0.5*10**-percent.decimals;
+        low=Math.max(low,(percent.value-margin)/100*a.possible);
+        high=Math.min(high,(percent.value+margin)/100*a.possible);
+      }
+      if(Number.isFinite(low) && Number.isFinite(high) && low<=high)a.pointBounds=[low,high];
+    }
+  }
   function readAeriesTable(info) {
     const assignments=[],issues=[],doc=info.element.ownerDocument;
     const rules=readAeriesRules(doc);
@@ -1182,13 +1711,17 @@ const GradeDOM = (() => {
         sourceCells:[score,cardScore].filter(Boolean),sourceRows:[row,cardRow].filter(Boolean),
         sourceNameCells:[cells[1],cardRow?.querySelector('.TextHeading')].filter(Boolean)});
     }
+    const restored=restoreEmbeddedPrecision(assignments,readEmbeddedScores(doc),rules);
+    const rowRestored=restoreRowPrecision(assignments,rules);
+    attachDisplayBounds(assignments,rules);
+    if(restored+rowRestored)issues.push(`More precise scores were read from matching on-page Aeries data for ${restored+rowRestored} assignment(s). Other scores retain their displayed precision.`);
     if(assignments.some(a=>!a.included))issues.push('Blank or excluded scores do not count. A numeric score can count even when Grading Complete says No, as in Aeries Totals.');
-    if(Object.keys(rules.weights).length)issues.push('Category weights were read from Aeries Totals and will be imported with these rows.');
+    if(Object.keys(rules.weights).length)issues.push('Category weights were read from Aeries Totals and are used with these rows.');
     if(rules.scoreFloor!==null || rules.scoreCeiling!==null)issues.push(`Aeries assignment score limits detected: ${rules.scoreFloor??'no minimum'}% to ${rules.scoreCeiling??'no maximum'}%. These will apply to hypothetical scores.`);
-    if(doc.querySelector('input[id$="_chkMissingAssignmentOnly"]')?.checked)issues.push('Show only missing assignments is enabled. Turn it off and reimport to calculate the full gradebook.');
+    if(doc.querySelector('input[id$="_chkMissingAssignmentOnly"]')?.checked)issues.push('Show only missing assignments is enabled. Turn it off and wait for all rows to load before calculating the full gradebook.');
     return {assignments,issues,rules};
   }
-  return { readCards, listTables, readTable, parseGrade, courseKey, cleanText, currentCourse, readAeriesRules, parseDueDate, isFourPointCourse, assignmentGrade, parseCourseGrade, readRawScoreMetadata };
+  return { readCards, listTables, readTable, parseGrade, courseKey, cleanText, currentCourse, readAeriesRules, parseDueDate, isFourPointCourse, assignmentGrade, parseCourseGrade, readRawScoreMetadata, parseRecentData, readEmbeddedScores, restoreEmbeddedPrecision, restoreRowPrecision, attachDisplayBounds };
 })();
   // Period-to-course matching stays local; no class names go to either schedule service.
   const CourseSchedule = (() => {
@@ -1251,26 +1784,102 @@ const GradeDOM = (() => {
   const clone = x => JSON.parse(JSON.stringify(x));
   const defaults = {
     enabled: true, nicknames: true, bars: true, impacts: true,
-    categorySpotlight: true, weightMap: true, dashboardColors: true, numericGrades: false, overallGrade: true, nextClass: false,
+    categorySpotlight: true, weightMap: true, weightMapUngraded: false, dashboardColors: true, numericGrades: false, overallGrade: true, trendPredictions: true, nextClass: false,
     scheduleNetworkConsent: false,
     precise: true, detailsColors: true, profile: '', year: '',
-    cutoffs: [95,85,75], averageCutoffs: [3.7,3.1,2.5], colors: ['#1f1f7f','#1f7f1f','#c05600','#7f1f1f']
+    cutoffs: [95,85,75], averageCutoffs: [3.7,3.1,2.5], colors: ['#1f1f7f','#1f7f1f','#c05600','#7f1f1f'],
+    bonusColor: '#7c3aed', bonusPercentCutoff: 100, bonusAverageCutoff: 4
   };
   let db = {version:1, settings:clone(defaults), profiles:{}};
-  let storageError = '';
+  let storageError = '', storageRecovery = '', storageLoadBlocked = false;
+  const storageStatusNodes = new Set();
+  const storageRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  function storageStatusNote() {
+    const node = note(storageError || storageRecovery, 'ap-error');
+    node.setAttribute('role', 'status');node.setAttribute('aria-live', 'polite');
+    node.hidden = !node.textContent;storageStatusNodes.add(node);return node;
+  }
+  function refreshStorageStatus() {
+    for (const node of storageStatusNodes) {
+      if (!node.isConnected) {storageStatusNodes.delete(node);continue;}
+      const message = storageError || storageRecovery;
+      if (node.textContent !== message) node.textContent = message;
+      node.hidden = !message;
+    }
+  }
+  function noteStorageRecovery() {
+    storageRecovery = 'Some invalid saved settings were ignored. Review course settings, grading profiles, and replacement rules before relying on simulations.';
+  }
+  function validSavedGradingRules(rules) {
+    if (!storageRecord(rules)) return false;
+    // Older profiles may omit a policy; omission keeps the native/default rule.
+    for (const [key,values] of [['mode',['points','weighted']],['scale',['percent','average']],['rounding',['none','nearest','down','up']]])
+      if (rules[key] !== undefined && !values.includes(rules[key])) return false;
+    const number = value => GradeMath.parseNumber(value);
+    if (rules.averageMaximum != null && !(number(rules.averageMaximum) > 0)) return false;
+    if (rules.scale === 'percent' && rules.averageMaximum != null) return false;
+    if (rules.rounding !== undefined && rules.rounding !== 'none') {
+      const decimals = number(rules.roundingDecimals);
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 8) return false;
+    }
+    if ([rules.scoreFloor,rules.scoreCeiling].some(value => value != null && !(number(value) !== null && number(value) >= 0)) ||
+      rules.scoreFloor != null && rules.scoreCeiling != null && number(rules.scoreFloor) > number(rules.scoreCeiling)) return false;
+    return rules.weights === undefined || storageRecord(rules.weights) && Object.values(rules.weights).every(value => number(value) !== null && number(value) >= 0);
+  }
+  function validSavedReplacement(rule) {
+    const validRef = ref => storageRecord(ref) && ['id','name','category'].every(key => typeof ref[key] === 'string' && ref[key].trim()) &&
+      (ref.hypothetical === undefined || typeof ref.hypothetical === 'boolean');
+    return storageRecord(rule) && validRef(rule.source) && validRef(rule.target) &&
+      (rule.onlyIfHigher === undefined || typeof rule.onlyIfHigher === 'boolean') &&
+      (rule.capPercent == null || GradeMath.parseNumber(rule.capPercent) !== null && GradeMath.parseNumber(rule.capPercent) >= 0);
+  }
+  function validSavedAssignmentWeight(ref) {
+    return storageRecord(ref) && ['id','name','category'].every(key=>typeof ref[key]==='string'&&ref[key].trim())
+      && (ref.dueDate==null || typeof ref.dueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ref.dueDate))
+      && GradeMath.parseNumber(ref.multiplier)>0;
+  }
+  function normalizeSavedCourseRules(course) {
+    if(course.assignmentWeights!==undefined && (!Array.isArray(course.assignmentWeights) || course.assignmentWeights.some(ref=>!validSavedAssignmentWeight(ref))))noteStorageRecovery();
+    if (course.gradingRules !== undefined && !validSavedGradingRules(course.gradingRules)) {
+      delete course.gradingRules;noteStorageRecovery();
+    } else if (course.gradingRules) {
+      const rules=course.gradingRules;
+      for(const key of ['averageMaximum','roundingDecimals','scoreFloor','scoreCeiling'])if(rules[key] != null && GradeMath.parseNumber(rules[key]) !== null)rules[key]=GradeMath.parseNumber(rules[key]);
+      if(rules.weights !== undefined)rules.weights=Object.fromEntries(Object.entries(rules.weights).map(([key,value])=>[key,GradeMath.parseNumber(value)]));
+    }
+    if (course.replacementRules !== undefined) {
+      const saved = course.replacementRules;
+      const valid = Array.isArray(saved) ? saved.filter(validSavedReplacement) : [];
+      if (!Array.isArray(saved) || valid.length !== saved.length) {course.replacementRules = valid;noteStorageRecovery();}
+      for(const rule of valid)if(rule.capPercent != null)rule.capPercent=GradeMath.parseNumber(rule.capPercent);
+    }
+    if (course.gradingProfileDraft !== undefined && (!storageRecord(course.gradingProfileDraft) ||
+      !storageRecord(course.gradingProfileDraft.fields) || !storageRecord(course.gradingProfileDraft.weights))) {
+      delete course.gradingProfileDraft;noteStorageRecovery();
+    }
+  }
   try {
     const v = GM_getValue(AP_KEY, null);
     if (v && v.version === 1 && v.settings && typeof v.settings === 'object' && !Array.isArray(v.settings)
       && v.profiles && typeof v.profiles === 'object' && !Array.isArray(v.profiles)) {
-      const savedSettings=v.settings;
-      db = v; db.settings = {...clone(defaults), ...Object.fromEntries(Object.keys(defaults).filter(key=>Object.hasOwn(savedSettings,key)).map(key=>[key,savedSettings[key]]))};
+      db = clone(v);const savedSettings=db.settings;
+      db.settings = {...clone(defaults), ...Object.fromEntries(Object.keys(defaults).filter(key=>Object.hasOwn(savedSettings,key)).map(key=>[key,savedSettings[key]]))};
       for (const key of Object.keys(defaults).filter(k=>typeof defaults[k]==='boolean')) if (typeof db.settings[key] !== 'boolean') db.settings[key] = defaults[key];
       for (const key of ['cutoffs','averageCutoffs']) if (!validCutoffs(db.settings[key])) db.settings[key] = clone(defaults[key]);
       if (!Array.isArray(db.settings.colors) || db.settings.colors.length !== 4 || db.settings.colors.some(c => !/^#[0-9a-f]{6}$/i.test(c))) db.settings.colors = clone(defaults.colors);
+      if (typeof db.settings.bonusColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(db.settings.bonusColor)) db.settings.bonusColor = defaults.bonusColor;
+      for (const key of ['bonusPercentCutoff','bonusAverageCutoff']) if (!Number.isFinite(db.settings[key]) || db.settings[key] < 0) db.settings[key] = defaults[key];
       if (typeof db.settings.profile !== 'string' || !db.settings.profile.trim()) db.settings.profile = defaults.profile;
-      if (typeof db.settings.year !== 'string' || !db.settings.year.trim()) db.settings.year = defaults.year;
+      if (typeof db.settings.year !== 'string' || db.settings.year.trim() && !/^\d{4}$/.test(db.settings.year.trim())) db.settings.year = defaults.year;
+      if (Object.keys(defaults).some(key => Object.hasOwn(savedSettings,key) && JSON.stringify(savedSettings[key]) !== JSON.stringify(db.settings[key]))) noteStorageRecovery();
+    } else if (v !== null && v !== undefined) {
+      storageLoadBlocked = true;
+      storageError = 'Saved settings have an unsupported or invalid format. This visit uses defaults without replacing them. Reload with a compatible script, or clear saved settings to replace them.';
     }
-  } catch { storageError = 'Could not load saved settings. This visit uses defaults.'; }
+  } catch {
+    db = {version:1, settings:clone(defaults), profiles:{}};storageLoadBlocked = true;
+    storageError = 'Could not load saved settings. This visit uses defaults without replacing them. Reload to retry, or clear saved settings to replace them.';
+  }
   // Older installs did not ask for schedule-network consent. An old enabled
   // widget is not consent; the user must enable it using the explained toggle.
   if(db.settings.scheduleNetworkConsent!==true)db.settings.nextClass=false;
@@ -1296,25 +1905,28 @@ const GradeDOM = (() => {
   }
   function validCutoffs(v) { return Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(n) && n >= 0) && v[0] > v[1] && v[1] > v[2]; }
   let saveTimer,savePending=false;
-  function persist() {
+  function persist(replaceSaved = false) {
     clearTimeout(saveTimer);saveTimer=undefined;savePending=true;
+    if (storageLoadBlocked && replaceSaved !== true) {savePending=false;refreshStorageStatus();return false;}
     try {
       const stored=GM_getValue(AP_KEY,null);
       const marker=typeof stored?.resetMarker==='string'?stored.resetMarker:'';
-      if(marker!==observedResetMarker){
+      if(replaceSaved !== true && marker!==observedResetMarker){
         storageError='Saved settings were cleared in another tab. Reload this tab before saving.';
         savePending=false;return false;
       }
       GM_setValue(AP_KEY,clone(db));observedResetMarker=typeof db.resetMarker==='string'?db.resetMarker:'';
-      storageError='';savePending=false;return true;
+      storageError='';storageLoadBlocked=false;savePending=false;return true;
     } catch { storageError = 'Could not save to browser storage. Changes work for this visit only.'; return false; }
+    finally {refreshStorageStatus();}
   }
   function queueSave() { clearTimeout(saveTimer);savePending=true;saveTimer=setTimeout(persist,700); }
   function clearSavedSettings(){
     const previous=db;
     db={version:1,settings:{...clone(defaults),enabled:false},profiles:{},defaultsRevision:2,blankIconsRevision:1,
       resetMarker:Date.now()+'-'+Math.random().toString(36).slice(2)};
-    if(!persist()){db=previous;return false;}
+    if(!persist(true)){db=previous;return false;}
+    storageRecovery='';refreshStorageStatus();
     abortScheduleRequests();closeGradeLab();restoreTitles();selectedCourse='';detectedCourseKey='';
     annotationSources.clear();nativePageState=null;coursesFormDirty=false;
     scan();return true;
@@ -1334,9 +1946,9 @@ const GradeDOM = (() => {
   function profileKey() { return 'p:' + JSON.stringify([db.settings.profile.trim(),db.settings.year.trim()]); }
   function profile() {
     const k = profileKey();
-    if (!db.profiles[k] || typeof db.profiles[k] !== 'object' || Array.isArray(db.profiles[k])) db.profiles[k] = {};
+    if (!Object.hasOwn(db.profiles,k) || !storageRecord(db.profiles[k])) {db.profiles[k] = {};}
     const p = db.profiles[k];
-    if (!p.courses || typeof p.courses !== 'object' || Array.isArray(p.courses)) p.courses = {};
+    if (!Object.hasOwn(p,'courses') || !storageRecord(p.courses)) {if(p.courses !== undefined)noteStorageRecovery();p.courses = {};}
     for(const [key,saved] of Object.entries(p.courses)){
       const old=saved && typeof saved==='object' && !Array.isArray(saved)?saved:{};
       const base=courseDefaults(typeof old.title==='string'&&old.title.trim()?old.title:'Saved course');
@@ -1349,8 +1961,9 @@ const GradeDOM = (() => {
       if(typeof c.overallIncluded!=='boolean')c.overallIncluded=true;
       if(typeof c.gpaWeighted!=='boolean')c.gpaWeighted=false;
       c.schedulePeriod=CourseSchedule.normalize(c.schedulePeriod) || '';
+      normalizeSavedCourseRules(c);
       // Keep existing object identities: open course controls may reference them.
-      if(old===saved)Object.assign(old,c);else p.courses[key]=c;
+      if(old===saved){for(const field of ['gradingRules','gradingProfileDraft'])if(!Object.hasOwn(c,field))delete old[field];Object.assign(old,c);}else p.courses[key]=c;
     }
     return p;
   }
@@ -1388,11 +2001,22 @@ const GradeDOM = (() => {
     if (card.unit==='average' && c.scale!=='average') {c.scale='average';c.minimum=1;c.maximum=4;queueSave();}
     return c;
   }
+  // Keep the existing four-color/three-cutoff settings intact when upgrading.
+  // Bonus thresholds are strict and global, independent of course overrides.
+  function bonusCutoff(unit) {
+    const value=unit==='average'?db.settings.bonusAverageCutoff:db.settings.bonusPercentCutoff;
+    return Number.isFinite(value)&&value>=0?value:unit==='average'?4:100;
+  }
+  function bonusBandColor() {
+    const color=db.settings.bonusColor;
+    return typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)?color:'#7c3aed';
+  }
   function cutoffs(c) { return validCutoffs(c.customCutoffs)?c.customCutoffs:(c.scale==='average'?db.settings.averageCutoffs:db.settings.cutoffs); }
-  function colorFor(value,c) { let n=cutoffs(c).findIndex(v=>value>=v);return db.settings.colors[n<0?3:n]; }
+  function colorFor(value,c) { if(Number.isFinite(value)&&value>bonusCutoff(c.scale))return bonusBandColor();let n=cutoffs(c).findIndex(v=>value>=v);return db.settings.colors[n<0?3:n]; }
   const dashboardPainted=new Map(),dashboardMarks=new Map();
   function dashboardGradeNumber(value,c){
     if(!Number.isFinite(value))return null;
+    if(value>bonusCutoff(c.scale))return 5;
     const band=cutoffs(c).findIndex(threshold=>value>=threshold);
     return band<0?1:4-band;
   }
@@ -1412,7 +2036,7 @@ const GradeDOM = (() => {
     let node;
     while((node=walker.nextNode())){
       if(card.valueElement?.contains(node) || node.parentElement?.closest('[data-ap-owned]'))continue;
-      if(/^(?:[A-F][+−–-]?|[PNSUI]|CR|NC|INC|[1-4])$/i.test(node.data.trim()))candidates.push(node);
+      if(/^(?:[A-F][+−–-]?|[PNSUI]|CR|NC|INC|[1-5])$/i.test(node.data.trim()))candidates.push(node);
     }
     return candidates.length===1?candidates[0]:null;
   }
@@ -1471,9 +2095,11 @@ const GradeDOM = (() => {
   // Both GPAs count the same included A–F courses equally; weighting is opt-in.
   // Neither is an official transcript GPA; posted marks are never persisted.
   const OverallMath = (() => {
-    function rating(value, limits) {
+    function rating(value, limits, bonusCutoff = Infinity) {
       if (!Number.isFinite(value) || !Array.isArray(limits) || limits.length !== 3 ||
           !limits.every(n => Number.isFinite(n) && n >= 0) || !(limits[0] > limits[1] && limits[1] > limits[2])) return null;
+      if (bonusCutoff !== Infinity && (!Number.isFinite(bonusCutoff) || bonusCutoff < 0)) return null;
+      if (value > bonusCutoff) return 5;
       const band = limits.findIndex(limit => value >= limit);
       return band < 0 ? 1 : 4 - band;
     }
@@ -1486,14 +2112,16 @@ const GradeDOM = (() => {
       // Only A, B and C receive a bonus. D and F remain 1 and 0.
       return points + (weighted === true && points >= 2 ? 1 : 0);
     }
-    function summarize(courses, limits, numericGrades = false) {
-      const seen = new Set(), rows = [];
+    function summarize(courses, limits, numericGrades = false, bonusAverageCutoff = 4) {
+      const indexes = new Map(), rows = [];
       for (const course of courses) {
-        if (seen.has(course.key)) continue;
-        seen.add(course.key);
-        const score = numericGrades ? rating(course.value, course.cutoffs) : letterPoints(course.mark);
+        const score = numericGrades ? rating(course.value, course.cutoffs, course.bonusCutoff) : letterPoints(course.mark);
         const weightedScore = numericGrades ? score : letterPoints(course.mark, course.gpaWeighted);
-        rows.push({...course, score, weightedScore, counted: course.included !== false && score !== null});
+        const row = {...course, score, weightedScore, counted: course.included !== false && score !== null};
+        if (!indexes.has(course.key)) {indexes.set(course.key, rows.length);rows.push(row);}
+        // Responsive duplicates can expose a blank card before a usable one.
+        // Keep the first usable grade consistently and count the course once.
+        else if (rows[indexes.get(course.key)].score === null && score !== null) rows[indexes.get(course.key)] = row;
       }
       const counted = rows.filter(row => row.counted);
       const total = counted.reduce((sum, row) => sum + row.score, 0);
@@ -1502,7 +2130,7 @@ const GradeDOM = (() => {
       const weightedAverage = counted.length ? weightedTotal / counted.length : null;
       // Keep the average as the displayed value in BOTH modes. The overall
       // threshold band is separate and controls only the numeric-mode color.
-      return {rows, count: counted.length, total, average, weightedTotal, weightedAverage, band: numericGrades ? rating(average, limits) : null};
+      return {rows, count: counted.length, total, average, weightedTotal, weightedAverage, band: numericGrades ? rating(average, limits, bonusAverageCutoff) : null};
     }
     return {rating, letterPoints, summarize};
   })();
@@ -1581,16 +2209,16 @@ const GradeDOM = (() => {
     const result = OverallMath.summarize(visibleCards.map(card => {
       const c = courseFor(card);
       return {key: card.key, title: c.nickname || card.title, value: card.value,
-        mark: dashboardOriginalMark(card), cutoffs: overallIsRating ? cutoffs(c) : null,
+        mark: dashboardOriginalMark(card), cutoffs: overallIsRating ? cutoffs(c) : null, bonusCutoff: overallIsRating ? bonusCutoff(c.scale) : undefined,
         included: c.overallIncluded !== false, gpaWeighted: c.gpaWeighted === true};
-    }), limits, overallIsRating);
+    }), limits, overallIsRating, bonusCutoff('average'));
     if (!overallHost) {
       overallHost = el('div', null, {id: 'ap-overall-card', role: 'region', 'data-ap-owned': 'overall', 'aria-label': 'Playground overall score'});
       overallHost.attachShadow({mode: 'open'});
     }
     overallHost.setAttribute('aria-label', overallIsRating ? 'Playground overall score' : 'Current-year weighted and unweighted GPA');
     mountSummary(overallHost, section, true);
-    const signature = JSON.stringify([profileKey(), result, limits, db.settings.colors, db.settings.numericGrades, db.settings.precise]);
+    const signature = JSON.stringify([profileKey(), result, limits, db.settings.colors, bonusBandColor(), bonusCutoff('average'), db.settings.numericGrades, db.settings.precise]);
     if (signature === overallSignature) return;
     overallSignature = signature;
     const root = overallHost.shadowRoot;
@@ -1606,10 +2234,10 @@ const GradeDOM = (() => {
       el('div', `${result.count} class${result.count === 1 ? '' : 'es'} included · Equal weight`, {class: 'sub'}));
     const displayScore = result.average === null ? '—' : fmt(result.average, 2);
     const scoreDescription = result.average === null ? (overallIsRating ? 'No overall score' : 'No unweighted GPA') : overallIsRating
-      ? `Overall average ${displayScore} out of 4${result.band === null ? '' : `; color indicates band ${result.band}`}`
+      ? `Overall average ${displayScore} out of 5${result.band === null ? '' : `; color indicates band ${result.band}`}`
       : `Current-year unweighted GPA ${displayScore} out of 4`;
     const score = el('div', displayScore, {class: 'score', 'aria-label': scoreDescription, title: scoreDescription});
-    if (overallIsRating && result.band !== null) score.style.color = db.settings.colors[4 - result.band];
+    if (overallIsRating && result.band !== null) score.style.color = result.band===5?bonusBandColor():db.settings.colors[4 - result.band];
     heading.append(title);
     if (overallIsRating) heading.append(score);
     else {
@@ -1622,14 +2250,14 @@ const GradeDOM = (() => {
       weighted.append(el('span', 'Weighted GPA', {class: 'score-label'}), el('div', weightedDisplay, {class: 'score', 'aria-label': weightedDescription, title: weightedDescription}));
       scores.append(unweighted, weighted); heading.append(scores);
     }
-    card.append(heading);
+    card.append(heading,storageStatusNote());
     const details = el('details'); details.open = wasOpen;
     details.append(el('summary', overallIsRating ? 'Calculation & included classes' : 'Calculation & GPA class selection'));
     const calculation = el('div', null, {class: 'calculation', tabindex: '0', role: 'region', 'aria-label': 'Overall calculation and included classes'});
     if (overallIsRating) {
-      const thresholds = `4 ≥ ${fmt(limits[0])}; 3 ≥ ${fmt(limits[1])}; 2 ≥ ${fmt(limits[2])}; otherwise 1.`;
-      calculation.append(el('p', result.count ? `Each class becomes a 1–4 rating using its own thresholds. Average: ${result.total} ÷ ${result.count} = ${fmt(result.average)}. The displayed number stays an average; only its color indicates the overall band, using these thresholds: ${thresholds}` : 'Include a class with a posted numeric grade to see an overall average.'));
-      calculation.append(el('p', 'This is your custom Playground average, not an official GPA. Ungraded and excluded classes do not count. Change the overall color cutoffs under Settings → Average ≥.', {class: 'muted'}));
+      const thresholds = `5 > ${fmt(bonusCutoff('average'))}; 4 ≥ ${fmt(limits[0])}; 3 ≥ ${fmt(limits[1])}; 2 ≥ ${fmt(limits[2])}; otherwise 1.`;
+      calculation.append(el('p', result.count ? `Each class becomes a 1–5 rating: the global bonus threshold is checked first, followed by its ordinary course thresholds. Average: ${result.total} ÷ ${result.count} = ${fmt(result.average)}. The displayed number stays an average; only its color indicates the overall band, using these thresholds: ${thresholds}` : 'Include a class with a posted numeric grade to see an overall average.'));
+      calculation.append(el('p', 'This is your custom Playground average, not an official GPA. Ungraded and excluded classes do not count. Change the overall color thresholds under Settings → Average > for the bonus band and Average ≥ for ordinary bands.', {class: 'muted'}));
     } else {
       calculation.append(el('p', 'Posted letter grades are averaged equally. Unweighted: A = 4, B = 3, C = 2, D = 1, F = 0. Checked honors/AP classes use A = 5, B = 4, C = 3, D = 1, F = 0 for weighted GPA. Plus/minus signs are ignored.'));
       calculation.append(el('p', result.count ? `Unweighted GPA: ${result.total} ÷ ${result.count} = ${fmt(result.average)}. Weighted GPA: ${result.weightedTotal} ÷ ${result.count} = ${fmt(result.weightedAverage)}.` : 'Include a class with a posted A–F letter grade to see both GPAs.'));
@@ -1646,7 +2274,9 @@ const GradeDOM = (() => {
       });
       const rowText = row.score === null ? (overallIsRating ? 'No numeric grade' : 'No A–F grade')
         : overallIsRating ? String(row.score) : `${row.mark} · ${fmt(row.score, 2)} unweighted · ${fmt(row.weightedScore, 2)} weighted`;
-      label.append(include, el('span', row.title, {class: 'name'}), el('span', rowText, {class: row.score === null ? 'muted' : 'rating'}));
+      const ratingLabel=el('span', rowText, {class: row.score === null ? 'muted' : 'rating'});
+      if(overallIsRating&&row.score!==null){ratingLabel.setAttribute('aria-label',`Playground rating ${row.score} out of 5`);if(row.score===5)ratingLabel.style.color=bonusBandColor();}
+      label.append(include, el('span', row.title, {class: 'name'}), ratingLabel);
       line.append(label);
       if (!overallIsRating) {
         const weightedLabel = el('label', null, {class: 'weight-toggle'}), weighted = input('', 'checkbox');
@@ -1671,20 +2301,72 @@ const GradeDOM = (() => {
     .classesSection > .Card > a.TextHeading[data-ap-label] {font-size:0 !important;}
     .classesSection > .Card > a.TextHeading[data-ap-label]::after {content:attr(data-ap-label);font-size:var(--ap-title-size,20px);line-height:1.3;}
     .ap-page-impact {display:inline-block;font-family:inherit;font-size:11px;line-height:1.4;color:#234d78;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;padding:2px 5px;margin-left:6px;}
+    .ap-trend-prediction {display:inline-block;font:inherit;font-size:12px;font-weight:600;line-height:1.4;margin:0 6px;color:#234d78;white-space:nowrap;}
     tr[data-ap-weight-jump] {outline:3px solid #2563eb !important;outline-offset:-3px !important;}
-    @media print {[data-ap-owned="widget"],.ap-page-impact {display:none !important;} }
+    @media print {[data-ap-owned="widget"],.ap-page-impact,.ap-trend-prediction {display:none !important;} }
   `;
   document.head.append(pageStyle);
-  function restoreTitles() {
-    for (const [title,original] of titleOriginals) {
-      title.removeAttribute('data-ap-label');title.style.removeProperty('--ap-title-size');
-      for (const name of ['title','aria-label']) original[name]===null?title.removeAttribute(name):title.setAttribute(name,original[name]);
+  window.addEventListener('pagehide',clearTrendPredictions);
+  const trendPredictionEntries=new Map();
+  const trendIconSelector='.gradebook-trend-click-hint img, img[class*="gradebook-trend-"]';
+  function parseTrendForecast(text){
+    if(typeof text!=='string')return null;
+    const title=text.replace(/\u00a0/g,' ').trim();
+    const match=title.match(/^Forecasted value of\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*%(?=\s|$)/i);
+    if(!match||!Number.isFinite(Number(match[1])))return null;
+    // The later percentage is a comparison average, not the forecast.
+    return {value:Number(match[1]),label:match[1]+'%',title};
+  }
+  function clearTrendPredictions(){
+    for(const entry of trendPredictionEntries.values())entry.badge.remove();
+    trendPredictionEntries.clear();
+  }
+  function refreshTrendPredictions(){
+    const seen=new Set();
+    if(db.settings.enabled&&db.settings.trendPredictions){
+      for(const icon of document.querySelectorAll(trendIconSelector)){
+        if(icon.closest('[data-ap-owned]'))continue;
+        const anchor=icon.closest('a.gradebook-trend-click-hint');
+        const parent=anchor||icon.parentElement;
+        if(!parent||(anchor&&anchor.querySelectorAll('img').length!==1))continue;
+        // Tooltip libraries may move the original title to a data attribute.
+        // If the available titles disagree, remove an earlier prediction.
+        const titles=['title','data-original-title','data-bs-original-title'].map(name=>icon.getAttribute(name)).filter(text=>text?.trim());
+        const forecasts=titles.map(parseTrendForecast),forecast=forecasts[0];
+        if(!forecast||forecasts.some(item=>!item||item.value!==forecast.value))continue;
+        seen.add(icon);
+        let entry=trendPredictionEntries.get(icon);
+        if(!entry){
+          entry={badge:el('span',null,{class:'ap-trend-prediction','data-ap-owned':'trend-prediction'})};
+          trendPredictionEntries.set(icon,entry);
+        }
+        const text='Predicted: '+forecast.label;
+        if(entry.badge.textContent!==text)entry.badge.textContent=text;
+        if(entry.badge.getAttribute('title')!==forecast.title)entry.badge.setAttribute('title',forecast.title);
+        const forecastStyle=db.settings.dashboardColors===true&&forecast.value>bonusCutoff('percent')?'color:'+bonusBandColor():'';
+        if(entry.badge.getAttribute('style')!==forecastStyle)entry.badge.setAttribute('style',forecastStyle);
+        if(entry.badge.previousSibling!==icon||entry.badge.parentElement!==parent)icon.after(entry.badge);
+      }
     }
+    for(const [icon,entry]of trendPredictionEntries)if(!seen.has(icon)){
+      entry.badge.remove();trendPredictionEntries.delete(icon);
+    }
+  }
+  function restoreTitle(title,original) {
+    title.removeAttribute('data-ap-label');title.style.removeProperty('--ap-title-size');
+    for (const name of ['title','aria-label']) original[name]===null?title.removeAttribute(name):title.setAttribute(name,original[name]);
+  }
+  function restoreTitles() {
+    for (const [title,original] of titleOriginals) restoreTitle(title,original);
     titleOriginals.clear();
   }
   function titleStyle(card,c) {
     const title=card.titleElement;
-    if (!db.settings.nicknames || !(c.nickname || c.icon)) return;
+    if (!db.settings.nicknames || !(c.nickname || c.icon)) {
+      const original=titleOriginals.get(title);
+      if(original){restoreTitle(title,original);titleOriginals.delete(title);}
+      return;
+    }
     if (!titleOriginals.has(title)) {
       titleOriginals.set(title,{title:title.getAttribute('title'),'aria-label':title.getAttribute('aria-label')});
       title.style.setProperty('--ap-title-size',getComputedStyle(title).fontSize);
@@ -1735,7 +2417,7 @@ const GradeDOM = (() => {
     badge.title=`${basis} with this assignment minus the grade without it. `+
       (hypothetical?'Uses the current test scores, Count choices, and active grading and replacement rules. ':'Uses the grading rules shown by Aeries. ')+
       (rules.averageMaximum?'Shown in average points. ':'pp means percentage points. ')+
-      'Removing a replacement source also removes its effect on other assignments. This is not the change since posting; effects do not add up.';
+      'Uses unrounded course grades. Removing a replacement source also removes its effect on other assignments. This is not the change since posting; effects do not add up.';
     if(delta===null)badge.title=(!assignment||assignment.included===false||assignment.earned===null
       ?'This assignment is not currently counted. '
       :'There is no comparison grade after removing this assignment. ')+badge.title;
@@ -1806,14 +2488,21 @@ const GradeDOM = (() => {
     return count;
   }
   function nativeCourseKey(current){
-    for(const key of Object.keys(profile().courses)){
+    const courses=profile().courses,canonical=GradeDOM.courseKey(current.title,current.link,current.period);
+    if(Object.hasOwn(courses,canonical))return canonical;
+    const compatible=[];
+    for(const key of Object.keys(courses)){
       if(!key.startsWith('url:'))continue;
       try{
         const params=new URL(key.slice(4),location.href).searchParams;
-        if(params.get('gradebooknumber')===current.gradebook && params.get('term')===current.term && (!params.has('sc') || params.get('sc')===current.school))return key;
+        // A legacy URL can differ in path, but its identity must be verifiable.
+        // Never choose the first of several courses or ignore a year/section.
+        const known=new Set(['gradebooknumber','term','sc']);
+        if([...params.keys()].some(name=>!known.has(name)) || ['gradebooknumber','term','sc'].some(name=>params.getAll(name).length>1))continue;
+        if(params.get('gradebooknumber')===current.gradebook && params.get('term')===current.term && params.get('sc')===current.school)compatible.push(key);
       }catch{/* Use the canonical native key below. */}
     }
-    return GradeDOM.courseKey(current.title,current.link,current.period);
+    return compatible.length===1?compatible[0]:canonical;
   }
   function showNativeStatus(info,text){
     nativeStatus={text};
@@ -1822,7 +2511,102 @@ const GradeDOM = (() => {
       nativeBanner.style.cssText='font:inherit;font-size:12px;line-height:1.5;padding:9px 12px;margin:8px 0;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#334155;';
       info.element.parentElement.insertBefore(nativeBanner,info.element);
     }
+    if(nativeBanner.parentElement!==info.element.parentElement)info.element.before(nativeBanner);
     if(nativeBanner.textContent!==text)nativeBanner.textContent=text;
+  }
+  function savedAssignmentWeightMatches(ref,assignment){
+    return ref && typeof ref==='object' && !Array.isArray(ref)
+      && ['id','name','category'].every(key=>typeof ref[key]==='string'&&ref[key].trim())
+      && (ref.dueDate==null || typeof ref.dueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ref.dueDate))
+      && ref.id===assignment.id && ref.name===assignment.name && ref.category===assignment.category
+      && (ref.dueDate??null)===(assignment.dueDate??null);
+  }
+  function applySavedAssignmentWeights(parsed,key){
+    if(!parsed.rules.averageMaximum)return;
+    const saved=profile().courses[key]?.assignmentWeights;
+    const rows=parsed.assignments;
+    for(const a of rows)a.multiplier=1;
+    const status={matched:0,pending:0,invalid:0};
+    if(saved===undefined){parsed.assignmentWeightStatus=status;return;}
+    if(!Array.isArray(saved)){status.invalid++;parsed.assignmentWeightStatus=status;return;}
+    const candidates=new Map();
+    for(const ref of saved){
+      const multiplier=GradeMath.parseNumber(ref?.multiplier);
+      if(multiplier===null || multiplier<=0){status.invalid++;continue;}
+      const matches=rows.filter(a=>savedAssignmentWeightMatches(ref,a));
+      if(matches.length!==1){status.pending++;continue;}
+      const list=candidates.get(matches[0])||[];
+      list.push(multiplier);candidates.set(matches[0],list);
+    }
+    for(const [assignment,multipliers] of candidates){
+      // Duplicate saved references are ambiguous, even if their values agree.
+      if(multipliers.length!==1){status.invalid+=multipliers.length;continue;}
+      assignment.multiplier=multipliers[0];status.matched++;
+    }
+    parsed.assignmentWeightStatus=status;
+  }
+  function buildSavedAssignmentWeightsUI(toolbar){
+    if(!gradeLab?.parsed.rules.averageMaximum)return;
+    const context=gradeLab,course=planningCourse(),rows=context.parsed.assignments;
+    const panel=el('details',null,{id:'ap-saved-assignment-weights',class:'ap-plan-section'});
+    panel.open=Boolean(context.baselineError);
+    const summary=el('summary','Saved assignment weights');summary.style.cursor='pointer';summary.style.fontWeight='600';
+    panel.append(summary,note('Set how many ordinary assignments each score counts as. A 3 / 4 score at 2× still stays 3 / 4; it contributes twice inside its category. These weights save for this course and apply to grade reconstruction and testing.'),
+      note('Saving a weight resets active hypothetical tests. Use the weight controls beside a score during grade testing for temporary changes instead.'));
+    const status=context.parsed.assignmentWeightStatus;
+    if(status?.pending || status?.invalid)panel.append(note(`${status.pending||0} saved weight(s) await an exact assignment match; ${status.invalid||0} invalid or ambiguous weight(s) are inactive. Matching uses the assignment ID, name, category, and due date.`));
+    const list=el('div',null,{class:'ap-saved-weight-list'});list.style.cssText='max-height:340px;overflow:auto;margin:10px 0;padding-right:4px;';
+    const message=note('','ap-plan-message');message.setAttribute('role','status');
+    function saveWeights(next,focusId){
+      if(gradeLab!==context)return;
+      const previous=course.assignmentWeights;
+      if(JSON.stringify(previous===undefined?[]:previous)===JSON.stringify(next)){message.textContent='This weight is already saved.';return;}
+      course.assignmentWeights=next;
+      if(!persist()){
+        if(previous===undefined)delete course.assignmentWeights;else course.assignmentWeights=previous;
+        message.textContent=storageError||'Could not save assignment weights. Your previous saved weights are unchanged.';return;
+      }
+      const scrollTop=list.scrollTop;
+      closeGradeLab();scan();
+      const reopened=document.getElementById('ap-saved-assignment-weights');
+      if(reopened){
+        reopened.open=true;
+        reopened.querySelector('.ap-saved-weight-list').scrollTop=scrollTop;
+        const focus=[...reopened.querySelectorAll('input[data-weight-assignment]')].find(n=>n.dataset.weightAssignment===focusId);
+        focus?.focus({preventScroll:true});
+      }
+    }
+    for(const a of rows){
+      const row=el('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #e2e8f0;';
+      const label=el('div');label.style.cssText='flex:1 1 190px;min-width:0;overflow-wrap:anywhere;';
+      label.append(el('strong',a.name),note(a.category+(a.dueDate?' · '+a.dueDate:'')));row.append(label);
+      const controls=el('div');controls.style.cssText='display:flex;align-items:center;gap:5px;flex-wrap:wrap;';
+      const amount=input(a.multiplier??1,'number');amount.min='0';amount.step='any';amount.style.cssText='width:76px;';
+      amount.setAttribute('data-weight-assignment',a.id);amount.setAttribute('aria-label',`How many assignments ${a.name} counts as`);
+      const countLabel=el('label');countLabel.style.cssText='display:flex;align-items:center;gap:5px;';countLabel.append(el('span','Counts as'),amount,el('span','×'));controls.append(countLabel);
+      const unique=rows.filter(other=>savedAssignmentWeightMatches(a,other)).length===1;
+      amount.disabled=!unique;
+      const saveValue=()=>{
+        if(gradeLab!==context)return;
+        const multiplier=GradeMath.parseNumber(amount.value);
+        const valid=multiplier!==null&&multiplier>0;
+        amount.setAttribute('aria-invalid',String(!valid));
+        if(!valid){message.textContent='Enter a positive number for Counts as, such as 1, 2, 3, or 1.5.';return;}
+        const previous=Array.isArray(course.assignmentWeights)?course.assignmentWeights:[];
+        const next=previous.filter(ref=>!savedAssignmentWeightMatches(ref,a));
+        if(multiplier!==1)next.push({id:a.id,name:a.name,category:a.category,dueDate:a.dueDate??null,multiplier});
+        saveWeights(next,a.id);
+      };
+      amount.addEventListener('change',saveValue);
+      for(const value of [1,2,3]){
+        const preset=button(value+'×',()=>{amount.value=String(value);saveValue();});preset.style.cssText='padding:4px 7px;';preset.disabled=!unique;
+        preset.setAttribute('aria-label',`${a.name}: count as ${value} assignment${value===1?'':'s'}`);controls.append(preset);
+      }
+      row.append(controls);if(!unique)row.append(note('This assignment reference is duplicated; its weight cannot be saved reliably.'));
+      list.append(row);
+    }
+    const reset=button('Reset saved weights to 1×',()=>saveWeights([],rows[0]?.id));
+    panel.append(list,reset,message);toolbar.append(panel);
   }
   function refreshNativeDetails(){
     if(!db.settings.enabled){closeGradeLab();nativeBanner?.remove();nativeBanner=null;nativeStatus=null;clearWeightMapPage();clearCategorySpotlight();return;}
@@ -1847,15 +2631,17 @@ const GradeDOM = (() => {
     if(sameSource && (nativePageState.key!==key || nativePageState.partial!==partial)){
       // Retain the last accepted identity while waiting. Aeries can replace
       // just the rows; returning to the original selection can cancel a load.
-      nativePageState.waiting=true;closeGradeLab();clearAnnotations();
+      nativePageState.waiting=true;closeGradeLab();annotationSources.clear();clearAnnotations();
       clearWeightMapPage();clearCategorySpotlight();
       showNativeStatus(info,'Waiting for the selected gradebook or filter to finish loading…');return;
     }
     nativePageState={key,table:info.element,partial,sourceRows,sourceText,waiting:false};
     if(parsed.rules.averageMaximum)courseFor({key,title:current.title,unit:'average'});
+    if(parsed.rules.averageMaximum)applySavedAssignmentWeights(parsed,key);
     refreshWeightMap(key,current,parsed,{partial});
     refreshCategorySpotlight(key,info,parsed);
-    annotationSources.set(key,parsed.assignments);
+    // Only the current native gradebook can receive labels or map jumps.
+    annotationSources.clear();annotationSources.set(key,parsed.assignments);
     const checked=GradeMath.fromAeries(parsed.assignments,parsed.rules,{partial});
     refreshGradeLab(info,key,current,parsed,checked,{partial});
     let impactText='Impact labels off',labelCount=0;
@@ -1870,7 +2656,7 @@ const GradeDOM = (() => {
       else{
         const count=annotate(GradeMath.impacts(checked.model.assignments,checked.model.rules),checked.model,key);
         labelCount=count;
-        impactText=`${count} assignment impact label${count===1?'':'s'} · estimates match Aeries totals`;
+        impactText=`${count} assignment impact label${count===1?'':'s'} · ${checked.rounding?'estimates; posted scores are rounded':'estimates match Aeries totals'}`;
       }
     }else clearImpactLabels();
     showNativeStatus(info,`${parsed.assignments.length} assignments read · ${impactText}`);
@@ -1881,6 +2667,10 @@ const GradeDOM = (() => {
   let gradeLab=null,gradeLabNextId=0;
   const labStyle=el('style',null,{'data-ap-owned':'lab-style'});
   labStyle.textContent=`
+    .ap-lab-weight{display:inline-flex!important;align-items:center;gap:4px;white-space:nowrap;margin:0!important;font:inherit!important}
+    .ap-lab-weight input{box-sizing:border-box!important;width:7ch!important;min-width:0!important;margin:0!important;padding:3px 5px!important;font:inherit!important;color:#453375!important;background:#faf7ff!important;border:1px solid #c4b5fd!important;border-radius:4px!important;height:auto!important}
+    .ap-lab-weight input[aria-invalid=true]{border-color:#b42318!important;background:#fff1f0!important}
+    .ap-lab-row-actions{flex-wrap:wrap;max-width:100%;white-space:normal!important}
     .ap-lab-assignment-toggle{display:block!important;margin:5px 0 0;text-align:inherit;line-height:1.4}
     .ap-lab-assignment-toggle button{font-family:inherit!important;font-size:11px!important;font-weight:400!important;line-height:1.4!important;padding:3px 7px!important;white-space:nowrap;color:#53667e;background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;cursor:pointer}
     .ap-lab-assignment-toggle button[aria-pressed=true]{color:#57428a;background:#f5f1ff;border-color:#c9bde2}
@@ -1898,7 +2688,7 @@ const GradeDOM = (() => {
     #ap-grade-lab summary:focus-visible{outline:3px solid #a78bfa;outline-offset:3px}
     #ap-grade-lab h3{font:inherit;font-size:14px;font-weight:700;color:#382961;margin:0 0 7px}
     #ap-grade-lab h4{font:inherit;font-weight:700;margin:12px 0 6px}
-    #ap-grade-lab .ap-plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin:12px 0}
+    #ap-grade-lab .ap-plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:12px;margin:12px 0}
     #ap-grade-lab .ap-plan-field{display:flex;flex-direction:column;gap:5px;color:#475569;font:inherit}
     #ap-grade-lab .ap-plan-field input,#ap-grade-lab .ap-plan-field select{box-sizing:border-box;width:100%;min-width:0;font:inherit;background:#fff;color:#253858;border:1px solid #aaa3bb;border-radius:5px;padding:7px}
     #ap-grade-lab .ap-plan-field [aria-invalid=true]{border-color:#b42318}
@@ -1981,7 +2771,7 @@ const GradeDOM = (() => {
   }
   function planningField(label,n){const l=field(label,n);l.className='ap-plan-field';return l;}
   function planningNumber(id){const n=input('','text');n.id=id;n.setAttribute('inputmode','decimal');n.autocomplete='off';return n;}
-  function planningRows(){return gradeLab.active?labModel().assignments:gradeLab.parsed.assignments.map(({id,name,category,earned,possible,included})=>({id,name,category,earned,possible,included}));}
+  function planningRows(){return gradeLab.active?labModel().assignments:gradeLab.parsed.assignments.map(({id,name,category,earned,possible,included,multiplier=1,pointBounds})=>({id,name,category,earned,possible,included,multiplier,pointBounds}));}
   function planningRef(a){
     const ref={id:a.id,name:a.name,category:a.category,hypothetical:a.id.startsWith('hypothetical:')};
     if(ref.hypothetical)gradeLab.referenceBindings.set(ref,a.id);
@@ -2027,7 +2817,11 @@ const GradeDOM = (() => {
   }
   function planningRules(assignments=planningRows()){
     const saved=planningCourse().gradingRules;
-    const rules={...gradeLab.parsed.rules,...(saved||{})};
+    // Saved profiles supply policies only. Current posted totals and categories
+    // always come from the page, including when importing older settings.
+    const fields=['mode','weights','scale','averageMaximum','rounding','roundingDecimals','scoreFloor','scoreCeiling'];
+    const policy=saved?Object.fromEntries(fields.filter(key=>Object.hasOwn(saved,key)).map(key=>[key,saved[key]])):{};
+    const rules={...gradeLab.parsed.rules,...policy};
     rules.replacements=resolvePlanningRules(assignments).rules;
     return rules;
   }
@@ -2038,6 +2832,10 @@ const GradeDOM = (() => {
     const rows=gradeLab.parsed.assignments,rules=planningRules(rows);
     if(!rules.replacements.length&&!planningCourse().gradingRules)return gradeLab.baselineError;
     const checked=GradeMath.fromAeries(rows,rules,{partial:false});
+    if(!checked.error){
+      gradeLab.rounding=checked.rounding??null;
+      const note=gradeLab.toolbar.querySelector('.ap-lab-precision-note');if(note)note.hidden=!gradeLab.rounding;
+    }
     return checked.error?gradeLab.baselineError:'';
   }
   function planningTargetSignature(rows,rules){return JSON.stringify([rows,rules,planningBaselineError(),resolvePlanningRules(rows).pending]);}
@@ -2061,7 +2859,7 @@ const GradeDOM = (() => {
     buildGradingProfileUI(profileBody,()=>{renderGradeLabResult();refreshPlanningUI();renderGradeExplanation();});
     const tools=el('div',null,{id:'ap-lab-tools'});tools.hidden=true;
     const target=el('section',null,{class:'ap-plan-section'});
-    target.append(el('h3','What do I need? · Hypothetical score'),note('For every candidate score, this calculator counts the assessment itself, applies its replacement rules to earlier scores, and then checks whether your target course grade is reached.'));
+    target.append(el('h3','What do I need? · Hypothetical score'),note('Find the smallest score on a point-increment grid starting at zero, up to your maximum. Other entered scores stay fixed. Each candidate evaluated counts the selected assignment and recalculates replacements, assignment limits, and final rounding.'));
     const grid=el('div',null,{class:'ap-plan-grid'});
     const assignment=planningSelect('ap-lab-target-assignment','Choose an assignment');
     const desired=planningNumber('ap-lab-target-value'),maximum=planningNumber('ap-lab-target-max'),step=planningNumber('ap-lab-target-step');
@@ -2075,18 +2873,18 @@ const GradeDOM = (() => {
     const actions=el('div',null,{class:'ap-lab-actions'});actions.append(solve,apply);
     target.append(grid,ruleSummary);
     const replacements=el('section',null,{class:'ap-plan-section'});
-    replacements.append(el('h3','Replacement rules used in this calculation'),note('Choose which earlier scores the assessment can replace and when. You can add several rules for the same assessment. These rules also apply to the rest of the lab.'));
+    replacements.append(el('h3','Replacement rules used in this calculation'),note('Choose the source and target of each replacement. Date order is not checked. You can add several targets for one source; these rules also apply to the rest of the lab.'));
     const replacementGrid=el('div',null,{class:'ap-plan-grid'});
     const source=planningSelect('ap-lab-replace-source','Choose a source'),destination=planningSelect('ap-lab-replace-target','Choose a target');
     const policy=planningSelect('ap-lab-replace-policy','Choose a policy',[['higher','Only if higher'],['always','Always replace']]);
     const cap=planningNumber('ap-lab-replace-cap');
-    replacementGrid.append(planningField('Assessment supplying the score',source),planningField('Earlier assignment it can replace',destination),planningField('Replacement policy',policy),planningField('Replacement cap (%) — optional',cap));
+    replacementGrid.append(planningField('Assessment supplying the score',source),planningField('Target assignment it can replace',destination),planningField('Replacement policy',policy),planningField('Replacement cap (%) — optional',cap));
     const list=el('div',null,{id:'ap-lab-replacement-list'}),message=note('','ap-plan-message');message.id='ap-lab-replacement-message';message.setAttribute('aria-live','polite');
     const add=button('Add hypothetical replacement',addPlanningReplacement);add.id='ap-lab-replace-add';
     const save=button('Save replacement rules for this course',savePlanningReplacementRules);save.id='ap-lab-replace-save';
     const reset=button('Load saved replacement rules',()=>{gradeLab.replacementDraft=clone(planningCourse().replacementRules||[]);gradeLab.replacementListSignature='';renderGradeLabResult();});reset.id='ap-lab-replace-load';
     const replacementActions=el('div',null,{class:'ap-lab-actions'});replacementActions.append(add,save,reset);
-    replacements.append(replacementGrid,replacementActions,list,message,note('Added and removed rules save automatically in this browser for this course.'),note('A replacement copies the source percentage while preserving the earlier assignment’s points possible. Rules use the source’s entered score; replacements do not cascade through other rules. A cap limits only the replacement score.'),note('Rules stay connected when you rename a hypothetical assignment during this session. After reload, recreated hypothetical assignments must match the saved name and category.'));
+    replacements.append(replacementGrid,replacementActions,list,message,note('Added and removed rules save automatically in userscript-manager storage for this course.'),note('A replacement copies the source percentage while keeping the target’s possible points and category. Rules use original entered source scores and do not cascade. A cap limits the proposed replacement; assignment percentage limits apply afterward.'),note('Rules stay connected when you rename a hypothetical assignment during this session. After reload, recreated hypothetical assignments must match the saved name and category.'));
     target.append(replacements,actions,output,breakdown);tools.append(target);toolbar.append(profileBody,tools,explainBody);
     gradeLab.planning={tools,assignment,desired,maximum,step,desiredLabel,output,apply,source,destination,policy,cap,list,message,explainBody,ruleSummary,breakdown,solve};
     for(const n of [assignment,desired,maximum,step,source,destination,policy,cap])n.addEventListener(n.tagName==='SELECT'?'change':'input',()=>{gradeLab.targetSolution=null;apply.disabled=true;breakdown.replaceChildren();output.textContent='Inputs changed. Calculate the required score again.';if(gradeLab.active && [source,destination,policy,cap].includes(n))renderGradeLabResult();else refreshPlanningUI();});
@@ -2111,7 +2909,7 @@ const GradeDOM = (() => {
     if(gradeLab.targetRuleSummarySignature!==summarySignature){
       gradeLab.targetRuleSummarySignature=summarySignature;ui.ruleSummary.replaceChildren();
       const resolved=resolvePlanningRules(rows),selectedRules=resolved.rules.filter(r=>r.sourceId===ui.assignment.value);
-      ui.ruleSummary.append(note(resolved.rules.length?`${resolved.rules.length} configured replacement rule(s) will be evaluated for every candidate score.`:'No replacement rules are configured. Add any that apply before calculating.'));
+      ui.ruleSummary.append(note(resolved.rules.length?`${resolved.rules.length} configured replacement rule(s) will be evaluated for each candidate score checked during the search.`:'No replacement rules are configured. Add any that apply before calculating.'));
       const names=new Map(rows.map(a=>[a.id,a.name]));
       for(const r of selectedRules)ui.ruleSummary.append(note(`${names.get(r.sourceId)} can replace ${names.get(r.targetId)} · ${r.onlyIfHigher?'only if higher':'always'}${r.capPercent==null?'':` · capped at ${fmt(r.capPercent)}%`}.`));
       if(selectedRules.length)ui.ruleSummary.append(note('These rules apply during the search even if this assessment’s score is currently blank.'));
@@ -2170,18 +2968,20 @@ const GradeDOM = (() => {
     if(model.error||baselineError){ui.output.textContent='Hypothetical target unavailable: '+(model.error||baselineError);return;}
     const chosen=model.assignments.find(a=>a.id===ui.assignment.value);
     if(chosen?.id.startsWith('hypothetical:')&&(!chosen.name.trim()||!chosen.category)){ui.output.textContent='Give the hypothetical assignment a name and category before solving for its score.';return;}
-    const result=GradeMath.solveTarget(model.assignments,rules,{assignmentId:ui.assignment.value,target:desired===null?null:desired/(rules.averageMaximum||100)*100,maximumEarned:GradeMath.parseNumber(ui.maximum.value),step:GradeMath.parseNumber(ui.step.value)});
+    const searchAssignments=gradeLab.rounding?GradeMath.roundingEndpoint(model.assignments):model.assignments;
+    const result=GradeMath.solveTarget(searchAssignments,rules,{assignmentId:ui.assignment.value,target:desired===null?null:desired/(rules.averageMaximum||100)*100,maximumEarned:GradeMath.parseNumber(ui.maximum.value),step:GradeMath.parseNumber(ui.step.value)});
     if(result.status!=='solved'){
       ui.output.textContent=result.status==='unreachable'?'Hypothetical target is unreachable within the entered maximum and score increment.':'Hypothetical target unavailable: '+result.error;return;
     }
     const selected=model.assignments.find(a=>a.id===ui.assignment.value);
-    const candidate=model.assignments.map(a=>a.id===selected.id?{...a,earned:result.earned,included:true}:a);
+    const candidate=searchAssignments.map(a=>a.id===selected.id?{...a,earned:result.earned,included:true}:a);
     const calculated=GradeMath.calculate(candidate,rules),names=new Map(model.assignments.map(a=>[a.id,a.name]));
-    ui.output.textContent=`Hypothetical score needed: ${fmt(result.earned)} / ${fmt(selected.possible)} → course grade ${planningFormat(result.rawValue,rules,true)}. Includes the assessment itself and ${calculated.appliedReplacements.length} replacement${calculated.appliedReplacements.length===1?'':'s'} at this score.`;
+    ui.output.textContent=`${gradeLab.rounding?'Conservative hypothetical':'Hypothetical'} score needed: ${fmt(result.earned)} / ${fmt(selected.possible)} → course grade ${planningFormat(result.rawValue,rules,true)}. Includes the assessment itself and ${calculated.appliedReplacements.length} replacement${calculated.appliedReplacements.length===1?'':'s'} at this score.`;
+    if(gradeLab.rounding)ui.breakdown.append(note('Some original scores are available only rounded. This score meets the target at their lower rounding bounds; the exact minimum may be lower. No hidden assignment score has been inferred.'));
     ui.breakdown.append(el('strong','Hypothetical replacements at the required score'));
     if(!calculated.appliedReplacements.length)ui.breakdown.append(note(rules.replacements.length?'No earlier score is changed at this candidate score under the configured rules.':'No replacement rules are configured.'));
     for(const r of calculated.appliedReplacements)ui.breakdown.append(note(`${names.get(r.sourceId)} → ${names.get(r.targetId)}: ${fmt(r.originalEarned)} / ${fmt(r.possible)} becomes ${fmt(r.newEarned)} / ${fmt(r.possible)} (${fmt(r.newPercent)}%).`));
-    ui.breakdown.append(note('The minimum was found by applying the rules again for every candidate score; the current blank or entered score is not held fixed during the search.'));
+    ui.breakdown.append(note('The minimum was found by applying the rules again for each candidate score evaluated during the search; the current blank or entered score is not held fixed.'));
     gradeLab.targetSolution={...result,assignmentId:selected.id,inputSignature:planningTargetSignature(model.assignments,rules)};ui.apply.disabled=false;
   }
   function applyPlanningTarget(){
@@ -2217,16 +3017,22 @@ const GradeDOM = (() => {
     const upper=ranged&&range?range.highResult:null;
     const blocked=model.error||(active?planningBaselineError():postedCheck.error?gradeLab.baselineError:'');
     const error=model.error||scenario.error||result.error||(ranged?blocked:'');
-    const signature=JSON.stringify([active,model.assignments.map(({id,name,earned,possible,included,category})=>({id,name,earned,possible,included,category})),rules,result,upper,error,gradeLab.baselineError]);
+    const signature=JSON.stringify([active,model.assignments.map(({id,name,earned,possible,included,category,multiplier})=>({id,name,earned,possible,included,category,multiplier})),rules,result,upper,error,gradeLab.baselineError]);
     if(signature===gradeLab.explanationSignature)return;gradeLab.explanationSignature=signature;
     box.replaceChildren(el('h3',active?'Hypothetical grade explanation':'Posted grade explanation'));
-    if(error){box.append(note('Hypothetical total unavailable: '+error,'ap-plan-message'));return;}
+    if(error){box.append(note('Grade explanation unavailable: '+error,'ap-plan-message'));return;}
     if(blocked)box.append(note('A complete matching total is unavailable: '+blocked,'ap-plan-message'));
     else if(ranged)box.append(note(`Hypothetical overall grade — lower bound: ${planningFormat(result.value,rules,true)}; upper bound: ${planningFormat(upper.value,rules,true)}. All counted ranges vary together; single scores stay fixed.`));
-    else box.append(note((active?'Hypothetical calculated grade: ':'Reconstructed from visible Aeries scores: ')+planningFormat(result.value,rules,true)));
+    else box.append(note((active?'Hypothetical calculated grade: ':'Reconstructed from Aeries scores: ')+planningFormat(result.value,rules,true)));
+    if(gradeLab.rounding)box.append(note('Some posted scores are rounded; reconstructed values are approximate. Target calculations use conservative lower rounding bounds.'));
     if(active&&planningCourse().gradingRules)box.append(note('Uses your saved course grading profile.'));
-    else box.append(note('Uses category weights and score limits read from Aeries.'));
+    else box.append(note('The calculation below shows the category weights and score limits in use.'));
     if(!active&&!postedCheck.error&&result.appliedReplacements.length)box.append(note('Your configured replacement rules reconcile the visible scores with Aeries’ posted totals.'));
+    const multiplied=result.effectiveAssignments.filter(a=>a.counted&&a.multiplier!==1);
+    if(multiplied.length){
+      box.append(el('h4','Assignment weights'));
+      for(const a of multiplied)box.append(note(`${a.name}: ${fmt(a.earned)} / ${fmt(a.possible)} × ${fmt(a.multiplier)} = ${fmt(a.countedEarned)} / ${fmt(a.countedPossible)} counted${ranged?' at the lower bound':''}.`));
+    }
     const table=el('table',null,{class:'ap-plan-table'}),head=el('thead'),hr=el('tr');
     const headings=ranged?['Category','Lower earned / possible','Upper earned / possible','Lower category grade','Upper category grade','Effective weight','Lower contribution','Upper contribution']:['Category','Earned / possible','Category grade','Effective weight','Contribution'];
     for(const text of headings)hr.append(el('th',text,{scope:'col'}));head.append(hr);table.append(head);
@@ -2234,7 +3040,7 @@ const GradeDOM = (() => {
     const upperCategories=new Map((upper?.categories||[]).map(c=>[c.name,c]));
     for(const c of result.categories){
       const share=rules.mode==='weighted'?(weightTotal?c.weight/weightTotal:0):(result.totalPossible?c.possible/result.totalPossible:0),high=upperCategories.get(c.name);
-      const contribution=percent=>`${fmt(percent*share*(rules.averageMaximum||100)/100)} ${rules.averageMaximum?'grade points':'percentage points'}`;
+      const contribution=percent=>`${fmt(percent*share*(rules.averageMaximum||100)/100)} ${rules.averageMaximum?'average points':'percentage points'}`;
       const cells=ranged?[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,`${fmt(high.earned)} / ${fmt(high.possible)}`,planningFormat(c.percent,rules),planningFormat(high.percent,rules),`${fmt(share*100)}%`,contribution(c.percent),contribution(high.percent)]:[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,planningFormat(c.percent,rules),`${fmt(share*100)}%`,contribution(c.percent)];
       const row=el('tr');for(const text of cells)row.append(el('td',text));body.append(row);
     }
@@ -2266,7 +3072,7 @@ const GradeDOM = (() => {
     const section = el('section', null, { class: 'ap-plan-section', 'aria-labelledby': 'ap-profile-title' });
     section.append(el('h3', 'Course grading profile', { id: 'ap-profile-title' }),
       note(context.current.title, 'ap-plan-message'),
-      note('Changes save automatically in this browser for this course. Complete, valid rules apply to local hypothetical simulations; incomplete edits are kept as a draft.', 'ap-plan-message'));
+      note('Changes save automatically in userscript-manager storage for this course. Complete, valid rules apply to local hypothetical simulations. Incomplete edits are saved as a draft; the last valid profile stays in use.', 'ap-plan-message'));
     const message = el('p', '', { class: 'ap-plan-message', role: 'status', 'aria-live': 'polite' });
     const grid = el('div', null, { class: 'ap-plan-grid' });
     const controls = [];
@@ -2299,7 +3105,7 @@ const GradeDOM = (() => {
     section.append(grid);
     const weightsBox = el('section', null, { 'aria-label': 'Category weights' });
     weightsBox.append(el('h4', 'Category weights'),
-      note('Enter a weight for each counted category, including 0 for a category that should not affect the grade. Active weights are normalized for the calculation.', 'ap-plan-message'));
+      note('Enter a nonnegative weight for every category that counts or will count in your scenario. Use 0 for a category that contributes nothing. Active weights are normalized; at least one must be positive.', 'ap-plan-message'));
     const weightGrid = el('div', null, { class: 'ap-plan-grid' });
     weightsBox.append(weightGrid);
     section.append(weightsBox);
@@ -2370,14 +3176,11 @@ const GradeDOM = (() => {
     copy.id = 'ap-profile-copy';
     function activeCategories() {
       const active = new Set();
-      const count = (assignment, draft) => {
-        const source = draft || assignment;
-        const earned = source.earned === '' || source.earned === null || source.earned === undefined ? null : Number(source.earned);
-        const possible = source.possible === '' || source.possible === null || source.possible === undefined ? null : Number(source.possible);
-        if (source.included !== false && Number.isFinite(earned) && Number.isFinite(possible) && possible > 0) active.add(normalizedCategory(assignment.category));
-      };
-      for (const assignment of context.parsed.assignments || []) count(assignment, context.edits?.get(assignment.id));
-      for (const assignment of context.added || []) count(assignment);
+      // Use the same scenario rows as the calculation, including counted ranges
+      // on assignments whose single-score draft is still blank.
+      const rows=context.active?labModel().assignments:context.parsed.assignments;
+      for(const assignment of rows || [])if(assignment.included !== false && Number.isFinite(assignment.earned) &&
+        Number.isFinite(assignment.possible) && assignment.possible > 0)active.add(normalizedCategory(assignment.category));
       return active;
     }
     function saveProfile(manual = false) {
@@ -2448,7 +3251,7 @@ const GradeDOM = (() => {
       const stored = persist();
       applyValues(null);
       controls.forEach(control => control.removeAttribute('aria-invalid'));
-      message.textContent = stored ? 'No saved grading profile. All rule fields are blank; no preset rules were applied.' : storageError;
+      message.textContent = stored ? 'No saved grading profile. The lab uses rules read from Aeries; separately saved replacement rules remain available. The profile form is blank.' : storageError;
       if (typeof onSaved === 'function') onSaved();
     });
     clear.id = 'ap-profile-clear';
@@ -2463,7 +3266,12 @@ const GradeDOM = (() => {
 
   function labContain(node){
     for(const type of ['click','dblclick','input','change','keyup','keypress','pointerdown'])node.addEventListener(type,e=>e.stopPropagation());
-    node.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')e.preventDefault();});
+    node.addEventListener('keydown',e=>{
+      e.stopPropagation();
+      // Keep Enter from submitting a native page form while preserving native
+      // keyboard activation for buttons and selectors inside the lab.
+      if(e.key==='Enter' && e.target?.matches?.('input:not([type="button"]):not([type="submit"]):not([type="reset"])'))e.preventDefault();
+    });
   }
   function applyLabActionTypography(ui,source){
     // Buttons and labels can have their own Aeries/browser font declarations.
@@ -2539,11 +3347,17 @@ const GradeDOM = (() => {
     return checked.error.replace(/Impact estimates need/g,'Grade testing needs').replace(/impacts will appear/g,'totals will appear').replace(/to calculate impacts/g,'to calculate hypothetical totals');
   }
   function refreshGradeLab(info,key,current,parsed,checked,options){
-    const signature=JSON.stringify([profileKey(),key,options.partial,parsed.assignments.map(a=>[a.id,a.name,a.category,a.earned,a.possible,a.included,a.status,a.rawEarned,a.rawPossible]),parsed.rules]);
-    const same=gradeLab && gradeLab.signature===signature && gradeLab.info.element===info.element &&
-      [...gradeLab.overlays].every(([cell,saved])=>saved.original.parentNode===cell && saved.ui.parentNode===cell) &&
+    const signature=JSON.stringify([profileKey(),key,options.partial,parsed.assignments.map(a=>[a.id,a.name,a.category,a.earned,a.possible,a.included,a.status,a.rawEarned,a.rawPossible,...(a.pointBounds?[a.pointBounds]:[])]),parsed.rules]);
+    const weightSignature=parsed.assignments.some(a=>(a.multiplier??1)!==1)?JSON.stringify(parsed.assignments.map(a=>[a.id,a.multiplier??1])):'';
+    const same=gradeLab && (gradeLab.weightSignature??'')===weightSignature && gradeLab.signature===signature && gradeLab.info.element===info.element &&
+      [...gradeLab.overlays].every(([cell,saved])=>cell.isConnected && saved.original.parentNode===cell && saved.ui.parentNode===cell) &&
       parsed.assignments.every((a,i)=>a.sourceRow===gradeLab.parsed.assignments[i]?.sourceRow
+        && (a.sourceRows||[]).length===(gradeLab.parsed.assignments[i]?.sourceRows||[]).length
+        && (a.sourceRows||[]).every((row,j)=>row===gradeLab.parsed.assignments[i]?.sourceRows?.[j])
+        && (a.sourceCells||[]).length===(gradeLab.parsed.assignments[i]?.sourceCells||[]).length
         && (a.sourceCells||[]).every((cell,j)=>cell===gradeLab.parsed.assignments[i]?.sourceCells?.[j])
+        && (a.sourceNameCells||[]).length===(gradeLab.parsed.assignments[i]?.sourceNameCells||[]).length
+        && (a.sourceNameCells||[]).every((cell,j)=>cell===gradeLab.parsed.assignments[i]?.sourceNameCells?.[j])
         && (a.rawScoreCells||[]).length===(gradeLab.parsed.assignments[i]?.rawScoreCells||[]).length
         && (a.rawScoreCells||[]).every((cell,j)=>cell===gradeLab.parsed.assignments[i]?.rawScoreCells?.[j]));
     const freshNotice=Boolean(gradeLab?.active && !same);
@@ -2551,8 +3365,8 @@ const GradeDOM = (() => {
       closeGradeLab();
       const toolbar=el('section',null,{id:'ap-grade-lab','data-ap-owned':'grade-lab','aria-label':'Hypothetical grade testing'});
       labContain(toolbar);
-      gradeLab={signature,key,info,current,parsed,active:false,edits:new Map(),ranges:new Map(),added:[],overlays:new Map(),editors:new Map(),addedEditors:new Map(),assignmentButtons:new Map(),rowActions:[],badges:[],newBody:null,toolbar,
-        baselineError:labBaselineError(parsed,checked,options.partial),partial:options.partial,result:null};
+      gradeLab={signature,weightSignature,key,info,current,parsed,active:false,edits:new Map(),ranges:new Map(),added:[],overlays:new Map(),editors:new Map(),addedEditors:new Map(),assignmentButtons:new Map(),rowActions:[],badges:[],newBody:null,toolbar,
+        baselineError:labBaselineError(parsed,checked,options.partial),rounding:checked.rounding??null,partial:options.partial,result:null};
       const actions=el('div',null,{class:'ap-lab-actions'});
       const toggle=button('Start grade testing',()=>setGradeLabActive(!gradeLab.active));toggle.id='ap-lab-toggle';toggle.setAttribute('aria-pressed','false');
       const add=button('Add hypothetical assignment',()=>{if(!gradeLab.active)setGradeLabActive(true);addLabAssignment();});add.id='ap-lab-add';
@@ -2560,9 +3374,13 @@ const GradeDOM = (() => {
       actions.append(el('strong','Grade testing lab'),toggle,add,reset);
       toolbar.append(actions,el('p',freshNotice?'Gradebook changed. Hypothetical changes were reset.':'Edit scores in the gradebook or add an assignment to try a hypothetical grade.',{class:'ap-lab-help'}),
         el('p','',{id:'ap-lab-result','aria-live':'polite','aria-atomic':'true'}),
-        el('p','Hypothetical scores reset when you exit, reload, or change gradebooks. Course grading settings and replacement rules save automatically in this browser. Nothing is submitted to Aeries.'),
-        el('p','Turn on Range beside any assignment and choose # correct or Points for its bounds. Multiple ranges update the combined grade automatically. For a single score, edit Score or Complete; the other updates automatically. Blank means ungraded. Raw scores convert to points rounded down to 2 decimals; points entered directly stay exact. For unequal question values, use raw marks.'));
+        el('p','Hypothetical scores reset when you exit, reload, or change gradebooks. Course grading settings and replacement rules save automatically in userscript-manager storage. Nothing is submitted to Aeries.'),
+        el('p','Turn on Range to enter lower and upper bounds; multiple ranges update the combined grade. Percentage gradebooks allow # correct or Points; four-point gradebooks use Points. For a single score, edit Score or the available Complete fields. Blank means ungraded. Raw scores convert to points rounded down to 2 decimals; directly entered points are not deliberately rounded. For unequal question values, use raw marks.'));
+      const precisionNote=note('Some posted scores are rounded. Grade and impact estimates use displayed points; required-score results use the conservative lower bound allowed by those displays.');
+      precisionNote.classList.add('ap-lab-precision-note');precisionNote.hidden=!gradeLab.rounding;toolbar.append(precisionNote);
       info.element.before(toolbar);
+      if(parsed.rules.averageMaximum)buildSavedAssignmentWeightsUI(toolbar);
+      if(parsed.rules.averageMaximum)toolbar.append(note('During grade testing, Counts as changes an assignment’s weight without changing its /4 score. Use 2 for double weight, 3 for triple, or any positive decimal. Reset restores the saved weight.'));
       initPlanningUI();
     }else if(!gradeLab.toolbar.isConnected)info.element.before(gradeLab.toolbar);
     if(weightMapButton)weightMapButton.textContent=gradeLab.active?'Posted assignment weight map':'Assignment weight map';
@@ -2695,7 +3513,7 @@ const GradeDOM = (() => {
       high.setAttribute('aria-label',`Upper bound in ${state.mode==='raw'?'number correct':'points'} for ${name}`);
       low.disabled=high.disabled=mode.disabled=rawPossible.disabled=!draft.included;panel.dataset.excluded=String(!draft.included);
       hint.textContent=!draft.included?'Not counted':state.error?state.error:state.mode==='raw'
-        ?`${fmt(state.low.earned)}–${fmt(state.high.earned)} points out of ${fmt(state.possible)}${state.low.basis==='points'||state.high.basis==='points'?' · Equivalent # correct; entered points stay exact.':''}`
+        ?`${fmt(state.low.earned)}–${fmt(state.high.earned)} points out of ${fmt(state.possible)}${state.low.basis==='points'||state.high.basis==='points'?' · Equivalent # correct; entered points avoid raw-score conversion.':''}`
         :`Score points out of ${fmt(state.possible)}${state.low.basis==='raw'||state.high.basis==='raw'?' · Linked to # correct.':''}`;
     }};
     enabled.addEventListener('change',()=>{
@@ -2745,7 +3563,7 @@ const GradeDOM = (() => {
     // Complete 0 / total does not make an ungraded assignment a counted zero.
     // Posted point overrides remain authoritative; their raw equivalent is an estimate.
     const matches=a.earned===null||(converted&&!converted.error&&Math.abs(converted.earned-a.earned)<1e-9);
-    const draft={earned:a.earned===null?'':String(a.earned),possible:a.possible===null?'':String(a.possible),included:a.status!=='excluded',
+    const draft={earned:a.earned===null?'':String(a.earned),possible:a.possible===null?'':String(a.possible),multiplier:String(a.multiplier??1),included:a.status!=='excluded',
       scoreMode:rawPossible&&matches?'raw':'points',rawEarned,rawPossible,rawDerived:false};
     if(!average&&rawPossible&&!matches){
       const points=GradeMath.parseNumber(draft.earned),possible=GradeMath.parseNumber(draft.possible);
@@ -2762,18 +3580,20 @@ const GradeDOM = (() => {
     const raw=draft.scoreMode==='raw',text=raw?draft.rawEarned:draft.earned;
     const blank=String(text??'').trim()==='',possible=GradeMath.parseNumber(draft.possible);
     const rawTotal=GradeMath.parseNumber(draft.rawPossible),number=GradeMath.parseNumber(text);
-    const invalidEarned=!blank&&(number===null||number<0);
-    const invalidPossible=!blank&&(possible===null||possible<=0);
-    const invalidRawPossible=raw&&!blank&&(rawTotal===null||rawTotal<=0);
+    const counted=draft.included!==false;
+    const invalidEarned=counted&&!blank&&(number===null||number<0);
+    const invalidPossible=counted&&!blank&&(possible===null||possible<=0);
+    const invalidRawPossible=counted&&raw&&!blank&&(rawTotal===null||rawTotal<=0);
     const converted=raw&&!blank?GradeMath.convertRawScore(draft.rawEarned,draft.rawPossible,draft.possible):null;
     const earned=blank?null:raw?converted.earned:invalidEarned?null:number;
-    const error=invalidEarned||invalidRawPossible||(draft.included&&invalidPossible)||converted?.error;
+    const error=counted&&(invalidEarned||invalidRawPossible||invalidPossible||converted?.error);
     return {earned,possible,blank,invalidEarned,invalidPossible,invalidRawPossible,
       rawEarned:GradeMath.parseNumber(draft.rawEarned),rawPossible:rawTotal,rawDerived:Boolean(draft.rawDerived),
       error:error?(raw?'Enter a nonnegative number correct and positive totals.':'Enter a nonnegative score and a positive total.'):''};
   }
   function updateLabScoreDraft(draft,field,value){
     const next={...draft};
+    if(field==='multiplier')return {...next,multiplier:String(value??'')};
     if(!['earned','possible','rawEarned','rawPossible'].includes(field))return next;
     next[field]=String(value??'');
     const previous=GradeMath.parseNumber(draft[field]),entered=GradeMath.parseNumber(next[field]);
@@ -2818,22 +3638,27 @@ const GradeDOM = (() => {
     const possible=labField(draft.possible,'possible',`Score total for ${name}`);
     const rawEarned=labField(draft.rawEarned||'','rawEarned',`Number correct or raw score for ${name}`);
     const rawPossible=labField(draft.rawPossible||'','rawPossible',`Total questions or raw marks for ${name}`);
-    const controls={earned,possible,rawEarned,rawPossible};
+    const multiplier=labField(draft.multiplier??'1','multiplier',`Assignment weight for ${name}; counts as this many assignments`);
+    const controls={earned,possible,rawEarned,rawPossible,multiplier};
     for(const [key,node] of Object.entries(controls)){
       node.className='ap-lab-number'+(/Possible$|^possible$/.test(key)?' ap-lab-denominator':'');
       node.spellcheck=false;node.setAttribute('title',node.getAttribute('aria-label'));
     }
     rawPossible.placeholder='?';
+    multiplier.className='ap-lab-multiplier';
+    const weightControl=el('label',null,{class:'ap-lab-weight'});
+    weightControl.append(el('span','Counts as'),multiplier,el('span','×'));
+    weightControl.hidden=!average;labContain(weightControl);
     score.append(earned,el('span','/',{'aria-hidden':'true'}),possible);
     raw.append(rawEarned,el('span','/',{'aria-hidden':'true'}),rawPossible);
     labContain(score);labContain(raw);
     if(average){possible.readOnly=true;raw.hidden=true;}
-    const c={score,raw,...controls};
+    const c={score,raw,weightControl,...controls};
     let current={...draft},editingField='';
     c.sync=next=>{
       current={...next};
       const rawNumber=GradeMath.parseNumber(next.rawEarned);
-      const values={earned:next.earned,possible:next.possible,rawPossible:next.rawPossible||'',
+      const values={earned:next.earned,possible:next.possible,multiplier:next.multiplier??'1',rawPossible:next.rawPossible||'',
         rawEarned:next.rawDerived&&rawNumber!==null&&editingField!=='rawEarned'&&document.activeElement!==rawEarned?fmt(rawNumber):next.rawEarned||''};
       // Keep the active input node and typed string intact, including partial
       // decimals. Changing a partner never feeds its display rounding back.
@@ -2842,11 +3667,15 @@ const GradeDOM = (() => {
         sizeLabNumberInput(node);
       }
       const state=labScoreState(next),fromRaw=next.scoreMode==='raw';
+      const weight=GradeMath.parseNumber(next.multiplier??1);
+      multiplier.setAttribute('aria-invalid',String(!(weight>0)));
+      weightControl.title=!(weight>0)?'Enter a positive weight, such as 1, 2, 3, or 0.5. Use Count to exclude an assignment.':
+        `Counts as ${fmt(weight)} assignments inside its category. The score stays out of ${fmt(state.possible)}. Weight applies after any replacement or score limits, including range endpoints. This test weight resets when grade testing ends.`;
       earned.setAttribute('aria-invalid',String(!fromRaw&&state.invalidEarned));
       rawEarned.setAttribute('aria-invalid',String(fromRaw&&state.invalidEarned));
       possible.setAttribute('aria-invalid',String(state.invalidPossible));
       rawPossible.setAttribute('aria-invalid',String(state.invalidRawPossible));
-      rawEarned.title=next.rawDerived?'Equivalent raw score (approximate). Your entered points are kept exactly.':`Number correct or raw score for ${name}`;
+      rawEarned.title=next.rawDerived?'Equivalent raw score (approximate). Your entered points are retained without raw-score conversion.':`Number correct or raw score for ${name}`;
     };
     for(const [key,node] of Object.entries(controls))node.addEventListener('input',()=>{
       editingField=key;
@@ -2873,6 +3702,7 @@ const GradeDOM = (() => {
           syncLabEditors(a.id);renderGradeLabResult();
         };
         const c=buildLabScoreControls(draft,a.name,update,Boolean(gradeLab.parsed.rules.averageMaximum));
+        if(gradeLab.parsed.rules.averageMaximum)actions.prepend(c.weightControl);
         const range=buildLabRangeControls(a.id,a.name,()=>{syncLabEditors(a.id);renderGradeLabResult();});
         connectLabRangeControls(c,range);actions.append(range.toggle);
         c.score.dataset.assignmentId=a.id;c.raw.dataset.assignmentId=a.id;
@@ -2940,7 +3770,7 @@ const GradeDOM = (() => {
   }
   function addLabAssignment(){
     const categories=labCategories(),average=gradeLab.parsed.rules.averageMaximum;
-    const a={id:'hypothetical:'+ ++gradeLabNextId,name:'',category:'',earned:'',possible:average?String(average):'',included:true,scoreMode:'points',rawEarned:'',rawPossible:''};
+    const a={id:'hypothetical:'+ ++gradeLabNextId,name:'',category:'',earned:'',possible:average?String(average):'',multiplier:'1',included:true,scoreMode:'points',rawEarned:'',rawPossible:''};
     gradeLab.added.push(a);
     if(!gradeLab.newBody){gradeLab.newBody=el('tbody',null,{'data-ap-owned':'lab-assignments'});gradeLab.info.element.append(gradeLab.newBody);}
     const row=el('tr',null,{class:'ap-lab-new-row','data-assignment-id':a.id,'data-ap-owned':'lab-assignment'});
@@ -2962,8 +3792,9 @@ const GradeDOM = (() => {
     const count=el('label');count.append(included,el('span','Count'));
     const remove=button('Remove',()=>{gradeLab.added=gradeLab.added.filter(item=>item!==a);gradeLab.ranges.delete(a.id);gradeLab.addedEditors.delete(a.id);row.remove();renderGradeLabResult();},'ap-lab-remove');remove.setAttribute('aria-label','Remove hypothetical assignment');
     const actions=el('span',null,{class:'ap-lab-row-actions'});actions.append(count,remove,range.toggle);
+    if(average)actions.prepend(scoreControls.weightControl);
     heading.append(name,labTag(),actions);
-    main.append(heading,categoryLine,el('p','Enter a score or turn on Range to include this assignment.',{class:'ap-lab-new-help'}));
+    main.append(heading,categoryLine,el('p','Supply a name, category, and positive score total; enter a score or enable Range. Count must be checked for the assignment to contribute.',{class:'ap-lab-new-help'}));
     const scoreField=(label,pair)=>{
       const group=el('div',null,{class:'ap-lab-new-score-field',role:'group','aria-label':label});
       group.append(el('span',label,{class:'ap-lab-new-score-label'}),pair);return group;
@@ -2983,22 +3814,24 @@ const GradeDOM = (() => {
   function labModel(){
     const assignments=[],errors=[];
     const convert=(a,draft)=>{
+      const multiplier=GradeMath.parseNumber(draft.multiplier??1);
+      if(draft.included!==false && !(multiplier>0))errors.push(`“${a.name||'New assignment'}”: enter a positive assignment weight.`);
       const range=gradeLab.ranges.get(a.id);
       if(range && draft.included){
         const state=labRangeState(range,draft),earned=state.low.earned,possible=state.possible;
         if(state.error)errors.push(`“${a.name||'New assignment'}”: ${state.error}`);
         if(a.id.startsWith('hypothetical:')&&(!a.name.trim()||!a.category))errors.push('Give each ranged hypothetical assignment a name and category.');
-        return {id:a.id,name:a.name,category:a.category,earned,possible,included:true};
+        return {id:a.id,name:a.name,category:a.category,earned,possible,included:true,multiplier};
       }
       const state=labScoreState(draft),{earned,possible}=state;
-      if(a.id.startsWith('hypothetical:')&&earned!==null&&(!a.name.trim()||!a.category))errors.push('Give each scored hypothetical assignment a name and category.');
+      if(draft.included!==false&&a.id.startsWith('hypothetical:')&&earned!==null&&(!a.name.trim()||!a.category))errors.push('Give each scored hypothetical assignment a name and category.');
       if(state.error)errors.push(`“${a.name||'New assignment'}”: ${state.error}`);
       // Blank scores do not create an active category or an invalid denominator.
-      return {id:a.id,name:a.name,category:a.category,earned,possible,included:draft.included&&earned!==null};
+      return {id:a.id,name:a.name,category:a.category,earned,possible,included:draft.included&&earned!==null,multiplier};
     };
     for(const a of gradeLab.parsed.assignments){
       const draft=gradeLab.edits.get(a.id)||(gradeLab.ranges.has(a.id)?labDraft(a):null);
-      assignments.push(draft?convert(a,draft):{id:a.id,name:a.name,category:a.category,earned:a.earned,possible:a.possible,included:a.included});
+      assignments.push(draft?convert(a,draft):{id:a.id,name:a.name,category:a.category,earned:a.earned,possible:a.possible,included:a.included,multiplier:a.multiplier??1,pointBounds:a.pointBounds});
     }
     for(const a of gradeLab.added)assignments.push(convert(a,a));
     return {assignments,error:errors[0]||''};
@@ -3048,13 +3881,14 @@ const GradeDOM = (() => {
     const postedText=posted===null?'—':fmt(posted)+(gradeLab.parsed.rules.officialUnit==='average'?' / '+fmt(gradeLab.parsed.rules.averageMaximum||4):'%');
     gradeLab.toolbar.querySelector('#ap-lab-result').textContent=error?'Hypothetical total unavailable: '+error:ranged?
       `Hypothetical overall grade — lower bound: ${planningFormat(result.value,rules,true)} · upper bound: ${planningFormat(upper.value,rules,true)} · Posted: ${postedText} · ${range.rangeCount} assignment range${range.rangeCount===1?'':'s'}`:
-      `Hypothetical overall grade: ${planningFormat(result.value,rules,true)} · Posted: ${postedText} · ${count} hypothetical score change${count===1?'':'s'} · ${result.appliedReplacements.length} replacement${result.appliedReplacements.length===1?'':'s'}`;
+      `Hypothetical overall grade: ${planningFormat(result.value,rules,true)} · Posted: ${postedText} · ${count} hypothetical assignment change${count===1?'':'s'} · ${result.appliedReplacements.length} replacement${result.appliedReplacements.length===1?'':'s'}`;
+    if(!error&&gradeLab.rounding)gradeLab.toolbar.querySelector('#ap-lab-result').textContent+=' · Approximate: some posted scores are rounded.';
     for(const badge of gradeLab.badges)badge.remove();gradeLab.badges=[];
     for(const a of gradeLab.parsed.assignments){
       const modeled=lowAssignments.get(a.id),high=highAssignments.get(a.id),edited=gradeLab.edits.has(a.id)||gradeLab.ranges?.has(a.id);
       const percent=ranged&&error?null:assignmentPercent(modeled),highPercent=assignmentPercent(high);
       const unit=rules.averageMaximum?'average':'percent';
-      const color=ranged?neutral:percent===null?null:detailsColor(unit==='average'?percent*rules.averageMaximum/100:percent,unit);
+      const color=ranged?neutral:!db.settings.detailsColors||percent===null?null:detailsColor(unit==='average'?percent*rules.averageMaximum/100:percent,unit);
       for(const c of gradeLab.editors.get(a.id)||[]){c.undo.disabled=!edited;c.earned.style.color=c.rawEarned.style.color=color||'';}
       const percentCells=assignmentPercentCells(a),percentText=ranged&&!error?bounds(labGrade(percent),labGrade(highPercent)):labGrade(percent);
       for(const cell of percentCells)labValue(cell,percentText,color,undefined,true);
@@ -3084,7 +3918,7 @@ const GradeDOM = (() => {
       const pct=row.querySelector('[id$="_tdPCT"]');
       const old=GradeDOM.cleanText(pct);
       const unit=rules.averageMaximum?'average':'percent';
-      const color=ranged?neutral:value===null?null:detailsColor(unit==='average'?value*rules.averageMaximum/100:value,unit);
+      const color=ranged?neutral:!db.settings.detailsColors||value===null?null:detailsColor(unit==='average'?value*rules.averageMaximum/100:value,unit);
       const format=value=>total?planningFormat(value,rules,true):labGrade(value);
       labValue(pct,ranged&&!error?bounds(format(value),format(highValue)):format(value),color,old);
       labValue(row.querySelector('[id$="_tdMK"]'),'—',null);
@@ -3123,6 +3957,7 @@ const GradeDOM = (() => {
     detailsPainted.clear();
   }
   function detailsColor(value,unit){
+    if(Number.isFinite(value)&&value>bonusCutoff(unit))return bonusBandColor();
     const c=profile().courses[detectedCourseKey];
     const limits=c && c.scale===unit?cutoffs(c):(unit==='average'?db.settings.averageCutoffs:db.settings.cutoffs);
     const band=limits.findIndex(n=>value>=n);return db.settings.colors[band<0?3:band];
@@ -3227,24 +4062,42 @@ const MVHSSchedule = (() => {
   function snapshot(days,weekdayMap,schedules) {
     const calendar = parseCalendar(days,weekdayMap);
     if (!objectData(schedules)) throw new Error('MVHS schedules are unavailable.');
-    const parsed = Object.create(null);
+    const parsed = Object.create(null), errors = Object.create(null);
     for (const name of new Set([...calendar.weekdays,...calendar.overrides.map(item => item.name)])) {
-      if (name !== 'none') parsed[name] = parsePeriods(schedules[name]);
+      if (name === 'none') continue;
+      // An unavailable historical or future definition must not hide a valid
+      // current day. Keep its error so any prediction needing that day stops.
+      try { parsed[name] = parsePeriods(schedules[name]); }
+      catch (error) { errors[name] = error.message || 'MVHS has not supplied this schedule.'; }
     }
-    return {calendar,schedules:parsed};
+    return {calendar,schedules:parsed,errors};
   }
   function dayFor(data,dateKey) {
     const selected = chooseSchedule(data.calendar,dateKey);
     const periods = selected.noSchool?[]:data.schedules[selected.name];
-    if (!Array.isArray(periods)) throw new Error('MVHS has not supplied this schedule.');
+    if (!Array.isArray(periods)) throw new Error(data.errors?.[selected.name] || 'MVHS has not supplied this schedule.');
     return {...selected,dateKey,periods};
+  }
+  function schoolTimestamp(dateKey,minutes) {
+    // Convert a Pacific wall time to an instant without assuming a fixed UTC
+    // offset or a 24-hour day across daylight-saving changes.
+    const target=dateValue(dateKey).getTime()+(minutes-12*60)*60000;
+    let instant=target;
+    for (let attempt=0;attempt<4;attempt++) {
+      const clock=schoolClock(new Date(instant));
+      const wall=dateValue(clock.dateKey).getTime()+(clock.minutes-12*60)*60000;
+      const adjustment=Math.round(target-wall);
+      if (!adjustment) return instant;
+      instant+=adjustment;
+    }
+    throw new Error('Could not resolve the next class time in Pacific time.');
   }
   function nextSchoolDay(data,dateKey) {
     const date = dateValue(dateKey);
     for (let offset=1;offset<=14;offset++) {
       date.setUTCDate(date.getUTCDate()+1);
       const day = dayFor(data,date.toISOString().slice(0,10)), first = day.periods.find(isStudentSlot);
-      if (first) return {...day,first};
+      if (first) return {...day,first,startsAt:schoolTimestamp(day.dateKey,first.start)};
     }
     return null;
   }
@@ -3419,28 +4272,34 @@ function requestScheduleJSON(kind, clockId) {
   const isClock=kind==='bellClock',isBell=kind==='bellSchedule' || isClock;
   if (isClock ? typeof clockId!=='string' || !/^aeries-clock-\d{1,16}$/.test(clockId) : clockId!==undefined)
     return Promise.reject(new Error('Invalid public clock request.'));
-  const url=scheduleEndpoints[kind],source=isBell?'bell.plus':'MVHS';
+  const url=scheduleEndpoints[kind],source=isBell?'bell.plus':'MVHS',timeout=isBell?10000:15000;
   const generation=scheduleRequestGeneration;
   return new Promise((resolve,reject) => {
     if (typeof GM_xmlhttpRequest !== 'function') {reject(new Error('Public schedule access needs userscript network permission.'));return;}
-    let handle=null,settled=false;
+    let handle=null,settled=false,watchdog=null,abortRequested=false;
     const finish=(error,value)=>{
       if (settled) return;
-      settled=true;activeScheduleRequests.delete(request);
+      settled=true;clearTimeout(watchdog);activeScheduleRequests.delete(request);
       if (generation!==scheduleRequestGeneration || !scheduleRequestsAllowed()) reject(new Error('Public schedule request canceled.'));
       else if (error) reject(error);
       else resolve(value);
     };
-    const request={abort(){
+    const abortTransfer=()=>{
+      try {handle?.abort();} catch {/* A failed abort cannot make a settled response usable. */}
+    };
+    const stop=error=>{
       if (settled) return;
-      finish(new Error('Public schedule request canceled.'));
-      try {handle?.abort();} catch {/* The response remains invalidated even if cancellation fails. */}
-    }};
+      abortRequested=true;finish(error);abortTransfer();
+    };
+    const request={abort(){stop(new Error('Public schedule request canceled.'));}};
     activeScheduleRequests.add(request);
+    // Some managers ignore fetch-mode timeouts. Settle locally even if they do,
+    // then ask the manager to stop the transfer; late callbacks stay unusable.
+    watchdog=setTimeout(()=>stop(new Error(source+' schedule request timed out.')),timeout);
     try {
-      handle=GM_xmlhttpRequest({method:isClock?'POST':'GET',url,anonymous:true,
+      handle=GM_xmlhttpRequest({method:isClock?'POST':'GET',url,anonymous:true,redirect:'error',
         headers:{Accept:'application/json',Referer:isBell?'https://bell.plus/mvhs':'https://mvhs.io/',...(isClock?{'Content-Type':'application/json'}:{})},
-        ...(isClock?{data:JSON.stringify({jsonrpc:'2.0',id:clockId,method:'timesync'})}:{}),timeout:isBell?10000:15000,
+        ...(isClock?{data:JSON.stringify({jsonrpc:'2.0',id:clockId,method:'timesync'})}:{}),timeout,
         onload:response=>{
           if (settled) return;
           if (generation!==scheduleRequestGeneration || !scheduleRequestsAllowed()) {finish(new Error('Public schedule request canceled.'));return;}
@@ -3450,8 +4309,10 @@ function requestScheduleJSON(kind, clockId) {
             finish(null,JSON.parse(response.responseText));
           } catch {finish(new Error(source+' returned unreadable or unexpected schedule data.'));}
         },onerror:()=>finish(new Error('Could not reach '+source+'.')),
-        ontimeout:()=>finish(new Error(source+' schedule request timed out.')),
+        ontimeout:()=>stop(new Error(source+' schedule request timed out.')),
         onabort:()=>finish(new Error(source+' schedule request interrupted.'))});
+      // Also honor cancellation if a manager calls back before returning its handle.
+      if (abortRequested) abortTransfer();
     } catch {finish(new Error('Could not start the '+source+' schedule request.'));}
   });
 }
@@ -3493,24 +4354,28 @@ function bellPlusIsFresh(now,dateKey) {
     && now>=bellPlusClock.wallAt && now-bellPlusClock.wallAt<scheduleTTL
     && Math.abs((now-bellPlusClock.wallAt)-(performance.now()-bellPlusClock.monoAt))<1000);
 }
-function verifiedBellSeconds(day,state,now) {
+function verifiedBellSeconds(day,state,now,upcoming) {
   const unavailable={verified:false,status:bellPlusPending?'Checking bell.plus for seconds…':bellPlusError?'Seconds unavailable; using mvhs.io minutes.':'Seconds awaiting bell.plus verification.'};
   if (!bellPlusIsFresh(now,day.dateKey)) return unavailable;
   try {
     const bellDay=BellPlusSchedule.dayFor(bellPlusData,day.dateKey);
-    if (day.noSchool && bellDay.noSchool) return {verified:false,status:'Schedule: mvhs.io. No school today.'};
-    if (!BellPlusSchedule.agrees(bellDay,day)) return {verified:false,status:'Schedules differ; using mvhs.io minutes.'};
-    if (!day.periods.length) return {verified:false,status:'Schedule: mvhs.io. No school today.'};
+    const noSchool=day.noSchool && bellDay.noSchool;
+    if (!noSchool && !BellPlusSchedule.agrees(bellDay,day)) return {verified:false,status:'Schedules differ; using mvhs.io minutes.'};
+    // Tomorrow's countdown needs tomorrow's schedule checked too. Today's
+    // matching bells alone do not verify a future class start.
+    if (upcoming && !BellPlusSchedule.agrees(BellPlusSchedule.dayFor(bellPlusData,upcoming.dateKey),upcoming))
+      return {verified:false,status:'Next-day schedules differ; using mvhs.io minutes.'};
+    if (!day.periods.length && !upcoming) return {verified:false,status:'Schedule: mvhs.io. No school today.'};
     const correctedNow=new Date(now+bellPlusClock.offsetMs+bellPlusData.correctionMs),clock=MVHSSchedule.schoolClock(correctedNow);
     const bellState=MVHSSchedule.stateFor(day.periods,clock.minutes);
     // Even a small clock correction must never switch the authoritative current
     // period or next class. Fall back to minutes across a disputed bell boundary.
     if (clock.dateKey!==day.dateKey || state.phase!==bellState.phase || state.current!==bellState.current || state.nextClass!==bellState.nextClass)
       return {verified:false,status:'Bell timing differs; using mvhs.io minutes.'};
-    return {verified:true,minutes:clock.minutes+correctedNow.getUTCMilliseconds()/60000,status:'Schedule: mvhs.io · Seconds verified with bell.plus.'};
+    return {verified:true,minutes:clock.minutes+correctedNow.getUTCMilliseconds()/60000,nowMs:correctedNow.getTime(),status:'Schedule: mvhs.io · Seconds verified with bell.plus.'};
   } catch {return {verified:false,status:'bell.plus could not be checked; using mvhs.io minutes.'};}
 }
-function updateBellCountdowns(state,verification) {
+function updateBellCountdowns(state,verification,upcoming,now) {
   const duration=(target,minutes)=>{
     if (!verification.verified) return `${minutes} min`;
     const seconds=Math.max(0,Math.ceil(target*60-verification.minutes*60-1e-7));
@@ -3519,6 +4384,19 @@ function updateBellCountdowns(state,verification) {
   const current=scheduleRoot?.querySelector('[data-ap-countdown="current"]'),next=scheduleRoot?.querySelector('[data-ap-countdown="next"]');
   if (current && state.current) {const value=duration(state.current.end,state.remainingMinutes)+' remaining';if(current.textContent!==value)current.textContent=value;}
   if (next && state.nextClass) {const value='in '+duration(state.nextClass.start,state.untilNextMinutes);if(next.textContent!==value)next.textContent=value;}
+  const nextDay=scheduleRoot?.querySelector('[data-ap-countdown="upcoming"]');
+  if (nextDay && upcoming) {
+    const seconds=Math.max(0,Math.ceil((upcoming.startsAt-(verification.verified?verification.nowMs:now))/1000));
+    const totalMinutes=verification.verified?Math.floor(seconds/60):Math.ceil(seconds/60);
+    const days=Math.floor(totalMinutes/1440),hours=Math.floor(totalMinutes%1440/60),minutes=totalMinutes%60;
+    const parts=[];
+    if (days) parts.push(`${days} ${days===1?'day':'days'}`);
+    if (days || hours) parts.push(`${hours} hr`);
+    parts.push(`${minutes} min`);
+    if (verification.verified) parts.push(`${String(seconds%60).padStart(2,'0')} sec`);
+    const value='in '+parts.join(' ');
+    if (nextDay.textContent!==value) nextDay.textContent=value;
+  }
 }
 function requestMVHSPublic(path) {
   if (!scheduleRequestsAllowed()) return Promise.reject(new Error('Public schedule access is off.'));
@@ -3531,7 +4409,10 @@ function loadMVHSSchedule() {
   schedulePending=true;scheduleError='';
   Promise.all(['days','weekday-map','schedules'].map(requestMVHSPublic)).then(([days,map,schedules]) => {
     if (generation!==scheduleRequestGeneration || !scheduleRequestsAllowed()) return;
-    scheduleData=MVHSSchedule.snapshot(days,map,schedules);scheduleFetchedAt=Date.now();scheduleFetchedDate=requestedDate;scheduleRetryAt=0;
+    const data=MVHSSchedule.snapshot(days,map,schedules);
+    // A broken requested day still uses the normal failed-request retry path.
+    MVHSSchedule.dayFor(data,requestedDate);
+    scheduleData=data;scheduleFetchedAt=Date.now();scheduleFetchedDate=requestedDate;scheduleRetryAt=0;
   }).catch(error => {
     if (generation!==scheduleRequestGeneration || !scheduleRequestsAllowed()) return;
     scheduleError=error.message || 'The MVHS schedule is unavailable.';scheduleRetryAt=Date.now()+60*1000;
@@ -3566,19 +4447,22 @@ function refreshSchedule() {
     scheduleRoot=scheduleHost.attachShadow({mode:'open'});scheduleSignature='';
   }
   mountSummary(scheduleHost, section);
-  let clock=null,day=null,state=null,upcoming=null,problem='';
+  let clock=null,day=null,state=null,upcoming=null,problem='',upcomingProblem='';
   if (fresh) {
     try {
       clock=MVHSSchedule.schoolClock(new Date(now));day=MVHSSchedule.dayFor(scheduleData,clock.dateKey);
       state=MVHSSchedule.stateFor(day.periods,clock.minutes);
-      if (!state.nextClass) upcoming=MVHSSchedule.nextSchoolDay(scheduleData,clock.dateKey);
+      if (!state.nextClass) {
+        try { upcoming=MVHSSchedule.nextSchoolDay(scheduleData,clock.dateKey); }
+        catch (error) { upcomingProblem='Next school day unavailable. '+(error.message || 'Check mvhs.io.'); }
+      }
     } catch(error) {problem=error.message;}
   }
-  const verification=day && state && !problem?verifiedBellSeconds(day,state,now):{verified:false,status:''};
+  const verification=day && state && !problem?verifiedBellSeconds(day,state,now,upcoming):{verified:false,status:''};
   const roster=visibleCards.map(card=>{const c=courseFor(card);return {key:card.key,title:card.title,nickname:c.nickname,period:c.schedulePeriod || card.schedulePeriod};});
-  const signature=JSON.stringify([profileKey(),clock?.dateKey,day,state && [state.phase,state.current,state.next,state.nextClass],upcoming,problem,Boolean(fresh),schedulePending,scheduleError,verification.verified,verification.status,db.settings.nicknames,
+  const signature=JSON.stringify([profileKey(),clock?.dateKey,day,state && [state.phase,state.current,state.next,state.nextClass],upcoming,problem,upcomingProblem,Boolean(fresh),schedulePending,scheduleError,verification.verified,verification.status,db.settings.nicknames,
     roster]);
-  if (signature===scheduleSignature) {if(state)updateBellCountdowns(state,verification);return;}scheduleSignature=signature;
+  if (signature===scheduleSignature) {if(state)updateBellCountdowns(state,verification,upcoming,now);return;}scheduleSignature=signature;
   const wasOpen=Boolean(scheduleRoot.querySelector('details')?.open);
   scheduleRoot.replaceChildren();
   const style=el('style');style.textContent=`:host{font:inherit;color:#243449;overflow-wrap:anywhere}*{box-sizing:border-box}.box{background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px 14px}details{max-height:min(220px,35vh);overflow:auto;overscroll-behavior:contain}.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.title{font-size:15px;font-weight:700}.meta{font-size:11px;color:#64748b}.current{font-size:19px;font-weight:700;margin:10px 0 4px}.next{font-size:13px;line-height:1.5}.status{font-size:12px;color:#64748b;line-height:1.5;margin-top:6px}a{color:#2454a0}button{font:inherit;font-size:12px;padding:5px 9px;cursor:pointer;background:white;border:1px solid #94a3b8;border-radius:6px;color:#243449}button:disabled{opacity:.6;cursor:default}summary{font-size:12px;cursor:pointer;margin-top:10px}table{font-size:12px;width:100%;border-collapse:collapse;margin-top:8px}td{padding:5px 6px;border-top:1px solid #e2e8f0}td:first-child{white-space:nowrap;width:1%}tr.active{background:#dbeafe} @media print{:host{display:none}}`;
@@ -3605,8 +4489,10 @@ function refreshSchedule() {
   }
   else if (upcoming) {
     const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'}).format(new Date(upcoming.dateKey+'T12:00:00Z'));
-    box.append(el('div',`Next school day: ${dateLabel} · ${titleFor(upcoming.first)} · ${MVHSSchedule.formatTime(upcoming.first.start)}`,{class:'next'}));
-  } else if (!state.current)box.append(el('div','No upcoming class listed in the next two weeks.',{class:'next'}));
+    const line=el('div',`Next school day: ${dateLabel} · ${titleFor(upcoming.first)} · ${MVHSSchedule.formatTime(upcoming.first.start)} · `,{class:'next'});
+    line.append(el('span',null,{'data-ap-countdown':'upcoming',style:'font-variant-numeric:tabular-nums'}));box.append(line);
+  } else if (upcomingProblem)box.append(el('div',upcomingProblem,{class:'status'}));
+  else if (!state.current)box.append(el('div','No upcoming class listed in the next two weeks.',{class:'next'}));
   else box.append(el('div','No later class listed today.',{class:'next'}));
   if (day.periods.length) {
     const details=el('details'),summary=el('summary','Today’s full bell schedule'),table=el('table',null,{'aria-label':'Today’s MVHS bell schedule'}),tbody=el('tbody');details.open=wasOpen;
@@ -3622,13 +4508,20 @@ function refreshSchedule() {
   const status=el('div',verification.verified?'Schedule: mvhs.io · Seconds verified with ':verification.status,{class:'status'});
   if (verification.verified) status.append(el('a','bell.plus',{href:'https://bell.plus/mvhs',target:'_blank',rel:'noopener noreferrer',referrerpolicy:'no-referrer'}));
   box.append(status);
-  updateBellCountdowns(state,verification);
+  updateBellCountdowns(state,verification,upcoming,now);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSchedule();});
 window.addEventListener('pageshow',refreshSchedule);
 window.addEventListener('pagehide',abortScheduleRequests);
 
+  function prunePageDecorations() {
+    const currentCards=new Set(cards.map(card=>card.element));
+    const currentTitles=new Set(cards.map(card=>card.titleElement));
+    for(const [card,w] of widgetHosts)if(!currentCards.has(card)){w.host.remove();widgetHosts.delete(card);}
+    for(const [title,original] of titleOriginals)if(!currentTitles.has(title)){restoreTitle(title,original);titleOriginals.delete(title);}
+  }
   function scan() {
+    if(pageSuspended)return;
     kbar.reconcile();
     syncAeriesFont();
     const current=db.settings.enabled?GradeDOM.currentCourse():null;
@@ -3644,9 +4537,10 @@ window.addEventListener('pagehide',abortScheduleRequests);
     renderGradeLabResult();
     cards=db.settings.enabled?GradeDOM.readCards():[];
     refreshDashboardGrades();
+    refreshTrendPredictions();
     refreshSchedule();
     refreshOverallGrade();
-    for(const [card,w] of widgetHosts)if(!card.isConnected){w.host.remove();widgetHosts.delete(card);}
+    prunePageDecorations();
     if(!db.settings.enabled){restoreTitles();for(const w of widgetHosts.values())w.host.remove();widgetHosts.clear();clearAnnotations();return;}
     for(const card of cards){const c=courseFor(card);titleStyle(card,c);drawWidget(card,c);}
     if(status)status.textContent=nativeStatus ? nativeStatus.text : [`${cards.length} course cards detected`,db.settings.profile,db.settings.year?`${db.settings.year}–${Number(db.settings.year)+1}`:''].filter(Boolean).join(' · ');
@@ -3729,40 +4623,60 @@ window.addEventListener('pagehide',abortScheduleRequests);
         b.dataset.category=category;categoryToolbar.append(b);
       }
       categoryToolbar.append(el('p','',{class:'ap-category-status',role:'status','aria-live':'polite'}),
-        el('p','Filters assignment rows in both views. Grades, impacts, and the weight map still use all assignments.'));
+        el('p','Hides loaded posted rows in both Aeries views. Calculations and the weight map still use all loaded assignments; added hypothetical cards stay visible. Aeries’ separate missing-only filter must be off for a complete baseline.'));
       info.element.parentElement.insertBefore(categoryToolbar,info.element);categorySignature=signature;
     }
     applyCategorySelection();
   }
-  // Assignment circle areas share one scale across all active categories.
-  // This describes the currently counted points, not leave-one-out grade impact.
-  function buildWeightEntries(assignments,rules={}){
+  // Circle areas share one scale. Preview denominators use possible points
+  // separately from GradeMath: an ungraded assignment never receives a score.
+  function buildWeightEntries(assignments,rules={},showUngraded=false){
     const fail=error=>({entries:[],error,result:null,ungradedCount:0,excludedCount:0});
     const result=GradeMath.calculate(assignments,rules);
     if(result.error)return fail(result.error);
-    if(result.value===null)return fail(result.usedCount>0&&rules.mode==='weighted'
+    if(result.value===null&&!showUngraded)return fail(result.usedCount>0&&rules.mode==='weighted'
       ?'Only 0% categories have graded assignments. There is no counted grade yet.'
       :'No graded assignments yet. Circles appear when scores are posted.');
-    const categories=new Map(result.categories.map(c=>[c.name,c]));
-    const activeWeight=result.categories.reduce((sum,c)=>sum+(c.weight||0),0);
+    const categories=new Map();
     const entries=[];let ungradedCount=0,excludedCount=0;
     for(const a of assignments){
-      if(a.earned===null){ungradedCount++;continue;}
-      if(a.included===false){excludedCount++;continue;}
+      const ungraded=a.status==='ungraded'||a.earned===null;
+      // Aeries marks both blank and explicitly excluded rows included:false.
+      // Explicit exclusions take precedence, even when their score is blank.
+      if(a.status==='excluded'||a.included===false&&!ungraded){excludedCount++;continue;}
+      if(ungraded){ungradedCount++;if(!showUngraded)continue;}
       const category=typeof a.category==='string'&&a.category.trim()?a.category.trim():'Uncategorized';
-      const subtotal=categories.get(category),possible=GradeMath.parseNumber(a.possible),earned=GradeMath.parseNumber(a.earned);
-      const categoryShare=rules.mode==='weighted'?subtotal.weight/activeWeight:subtotal.possible/result.totalPossible;
-      const share=categoryShare*possible/subtotal.possible;
-      if(share<0||!Number.isFinite(share))return fail('The counted assignment weights could not be determined.');
-      const percent=earned/possible*100;
-      if(!Number.isFinite(percent))return fail('An assignment score is too large to display reliably in the weight map.');
+      const possible=GradeMath.parseNumber(a.possible),earned=ungraded?null:GradeMath.parseNumber(a.earned);
+      const multiplier=GradeMath.parseNumber(a.multiplier??1),weightedPossible=possible*multiplier;
+      const weight=rules.mode==='weighted'?(Object.hasOwn(rules.weights||{},category)?GradeMath.parseNumber(rules.weights[category]):null):0;
+      const weightUnavailable=possible===null||possible<=0?'Positive possible points unavailable':
+        !(multiplier>0)||!Number.isFinite(weightedPossible)||weightedPossible<=0?'Positive assignment weight unavailable':
+        rules.mode==='weighted'&&(weight===null||weight<0)?'Category weight unavailable':'';
+      if(!weightUnavailable){
+        const subtotal=categories.get(category)||{possible:0,weight};
+        subtotal.possible+=weightedPossible;categories.set(category,subtotal);
+      }
+      const percent=ungraded?null:earned/possible*100;
+      if(!ungraded&&!Number.isFinite(percent))return fail('An assignment score is too large to display reliably in the weight map.');
       const id=String(a.id).trim();
       entries.push({id,name:typeof a.name==='string'&&a.name.trim()?a.name.trim():id,
-        number:id.replace(/^aeries:/,''),category,earned,possible,share,weight:share*100,
-        percent,categoryShare,categoryPossible:subtotal.possible});
+        number:id.replace(/^aeries:/,''),category,earned,possible,multiplier,weightedPossible,ungraded,weightUnavailable,
+        share:null,weight:null,percent,categoryShare:null,categoryPossible:null});
+    }
+    if(!entries.length)return fail('No assignments to show. Explicitly excluded assignments stay out of the weight map.');
+    const totals=[...categories.values()];
+    const activeWeight=totals.reduce((sum,c)=>sum+c.weight,0),totalPossible=totals.reduce((sum,c)=>sum+c.possible,0);
+    if(!Number.isFinite(activeWeight)||!Number.isFinite(totalPossible))return fail('These assignment weights are too large to display reliably.');
+    for(const entry of entries){
+      if(entry.weightUnavailable)continue;
+      const subtotal=categories.get(entry.category);
+      const categoryShare=rules.mode==='weighted'?(activeWeight>0?subtotal.weight/activeWeight:0):subtotal.possible/totalPossible;
+      const share=categoryShare*(entry.weightedPossible/subtotal.possible);
+      if(share<0||!Number.isFinite(share))return fail('The assignment weights could not be determined.');
+      Object.assign(entry,{share,weight:share*100,categoryShare,categoryPossible:subtotal.possible});
     }
     entries.sort((a,b)=>a.number.localeCompare(b.number,undefined,{numeric:true}));
-    return {entries,error:null,result,ungradedCount,excludedCount};
+    return {entries,error:null,result,totalPossible,ungradedCount,excludedCount,preview:showUngraded&&ungradedCount>0};
   }
   function layoutWeightCircles(entries){
     const maximum=entries.reduce((largest,e)=>Number.isFinite(e.share)&&e.share>largest?e.share:largest,0);
@@ -3831,20 +4745,22 @@ window.addEventListener('pagehide',abortScheduleRequests);
   }
   function refreshWeightMap(key,current,parsed,options={}){
     if(!db.settings.enabled||!db.settings.weightMap){clearWeightMapPage();return;}
-    const checked=GradeMath.fromAeries(parsed.assignments,parsed.rules,options);
+    const showUngraded=db.settings.weightMapUngraded;
+    const checked=GradeMath.fromAeries(parsed.assignments,parsed.rules,{...options,allowEmpty:showUngraded});
     const built=checked.error?{entries:[],error:weightMapError(checked.error),result:null,ungradedCount:0,excludedCount:0}:
-      buildWeightEntries(parsed.assignments,checked.model.rules);
+      buildWeightEntries(parsed.assignments,checked.model.rules,showUngraded);
     const c=profile().courses[key];
     for(const entry of built.entries){
+      if(entry.ungraded){entry.scoreValue=null;entry.scoreUnit=checked.model.rules.averageMaximum?'average':'percent';entry.color='#64748b';continue;}
       const source=parsed.assignments.find(a=>String(a.id)===entry.id);
       const posted=GradeDOM.assignmentGrade(source);
       entry.scoreValue=posted.value;entry.scoreUnit=posted.unit;
       const limits=c&&c.scale===entry.scoreUnit?cutoffs(c):entry.scoreUnit==='average'?db.settings.averageCutoffs:db.settings.cutoffs;
-      const band=limits.findIndex(n=>entry.scoreValue>=n);entry.color=db.settings.colors[band<0?3:band];
+      const band=limits.findIndex(n=>entry.scoreValue>=n);entry.color=Number.isFinite(entry.scoreValue)&&entry.scoreValue>bonusCutoff(entry.scoreUnit)?bonusBandColor():db.settings.colors[band<0?3:band];
     }
     const scope=profileKey()+'|'+key;
-    const state={scope,key,title:current.title,...built,rules:checked.model?.rules||parsed.rules};
-    const signature=JSON.stringify([scope,state.title,state.error,state.entries,state.ungradedCount,state.excludedCount,state.rules]);
+    const state={scope,key,title:current.title,...built,showUngraded,rules:checked.model?.rules||parsed.rules};
+    const signature=JSON.stringify([scope,state.title,state.error,state.entries,state.ungradedCount,state.excludedCount,state.rules,showUngraded]);
     const changed=signature!==weightMapState?.signature;
     if(scope!==weightMapState?.scope){weightMapSelection='';weightMapJump=null;clearWeightMapHighlight();}
     weightMapState={...state,signature};
@@ -3860,16 +4776,27 @@ window.addEventListener('pagehide',abortScheduleRequests);
   }
   function renderWeightMap(){
     content.append(el('h2','Assignment weight map'));
+    const showUngraded=input('','checkbox');showUngraded.id='ap-weight-show-ungraded';showUngraded.checked=db.settings.weightMapUngraded;
+    showUngraded.setAttribute('aria-describedby','ap-weight-ungraded-help');
+    const toggle=el('label',null,{class:'ap-toggle'});toggle.append(showUngraded,el('span','Show ungraded assignments'));
+    const toggleHelp=note('Preview known possible points as if the shown work counted; graded shares can change too. Gray circles are ungraded, never zero scores. This map-only choice saves automatically across courses and profiles. Turn it off for current counted shares.');
+    toggleHelp.id='ap-weight-ungraded-help';content.append(toggle,toggleHelp);
+    showUngraded.addEventListener('change',()=>{
+      setToggle('weightMapUngraded',showUngraded.checked);renderTab('weights');
+      content.querySelector('#ap-weight-show-ungraded')?.focus({preventScroll:true});
+    });
     if(!weightMapState||weightMapState.scope!==profileKey()+'|'+detectedCourseKey){
       content.append(note('Open a course’s gradebook details to see its assignment circles.','ap-empty'));return;
     }
     const state=weightMapState;
     content.append(el('h3',state.title));
     if(state.error){content.append(note(state.error,'ap-banner'));return;}
-    content.append(note('Circle area shows each assignment’s share of the current counted grade. All categories use the same size scale. Colors follow your grade thresholds. Hover, click, or focus an assignment for details.'));
+    if(state.preview)content.append(note('Weight preview · includes ungraded assignments','ap-banner'));
+    content.append(note((state.preview?'Circle area previews each assignment’s share if all shown work with known weights counts. Gray circles are ungraded; this is not a grade forecast.':'Circle area shows each assignment’s share of the current counted grade.')+' All categories share one size scale within this map. Sizes rescale when the data changes; compare percentages across maps. Graded colors follow your thresholds. Hover, click, or focus an assignment for details.'));
     const style=el('style');style.textContent=`
       .ap-weight-circles{display:flex;flex-wrap:wrap;align-items:center;gap:22px;padding:20px 8px;margin:10px 0;border:1px solid #dbe4ef;border-radius:12px;background:#fafcfe}
       .ap-weight-circle{flex:0 0 auto;min-width:0;min-height:0;padding:0;border:0;border-radius:50%;box-sizing:border-box;color:white;display:flex;align-items:center;justify-content:center;font-weight:700;cursor:pointer;line-height:1}
+      .ap-weight-circle-ungraded{box-shadow:inset 0 0 0 2px #cbd5e1}
       .ap-weight-circle:hover{filter:brightness(1.13)}.ap-weight-circle[aria-pressed=true]{outline:3px solid #8b9cb1;outline-offset:4px}
       .ap-weight-circle:focus-visible{outline:3px solid #2563eb;outline-offset:5px}
       .ap-weight-detail{padding:14px 16px;border:1px solid #c7d8ee;border-radius:10px;background:#f3f7fd;margin:12px 0;min-height:110px}
@@ -3880,7 +4807,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       .ap-weight-label{min-width:0;overflow-wrap:anywhere}.ap-weight-label strong{display:block}.ap-weight-label small{display:block;color:#536981}
     `;
     content.append(style);
-    const circleBox=el('div',null,{class:'ap-weight-circles',role:'group','aria-label':'Assignments sized by current counted weight'});
+    const circleBox=el('div',null,{class:'ap-weight-circles',role:'group','aria-label':state.preview?'Assignments sized by preview weight, including ungraded work':'Assignments sized by current counted weight'});
     const detail=el('div',null,{class:'ap-weight-detail','aria-live':'polite','aria-atomic':'true'});
     const list=el('div',null,{class:'ap-weight-list',role:'group','aria-label':'Assignment names and weights'});
     const items=[],detailText=el('div');
@@ -3896,36 +4823,41 @@ window.addEventListener('pagehide',abortScheduleRequests);
       }
     });
     detail.append(detailText,jumpButton);
-    const scoreText=e=>GradeMath.format(e.earned,4)+' / '+GradeMath.format(e.possible,4)+' · '+GradeMath.format(e.scoreValue,2)+(e.scoreUnit==='percent'?'%':' average points');
+    const scoreText=e=>e.ungraded?'Ungraded · '+(e.possible!==null&&e.possible>=0?GradeMath.format(e.possible,4)+' possible points':'possible points unavailable'):
+      GradeMath.format(e.earned,4)+' / '+GradeMath.format(e.possible,4)+' · '+GradeMath.format(e.scoreValue,2)+(e.scoreUnit==='percent'?'%':' average points');
+    const weightText=e=>e.weightUnavailable|| (e.share===0?'0% — category does not count':weightPercent(e.weight)+(state.preview?' of preview weight':' of grade'));
     const show=e=>{
       shownAssignment=e;
       jumpButton.setAttribute('aria-label','Show assignment '+e.number+': '+e.name+' in gradebook');
       detail.querySelector('.ap-weight-jump-error')?.remove();
       detailText.replaceChildren(el('strong',e.name),el('div',e.category+' · '+scoreText(e)));
-      detailText.append(el('p',e.share===0?'0% — category does not count':weightPercent(e.weight)+' of the current counted grade'));
-      if(state.rules.mode==='weighted')detailText.append(note(weightPercent(e.categoryShare*100)+' active category share × '+GradeMath.format(e.possible,4)+' / '+GradeMath.format(e.categoryPossible,4)+' counted category points'));
-      else detailText.append(note(GradeMath.format(e.possible,4)+' / '+GradeMath.format(state.result.totalPossible,4)+' counted points'));
+      detailText.append(el('p',weightText(e)));
+      if(e.weightUnavailable)detailText.append(note('This assignment stays outside the preview denominators until Aeries provides positive possible points and, in a weighted class, a valid category weight. A known 0% category remains listed without a circle.'));
+      else if(state.rules.mode==='weighted')detailText.append(note(weightPercent(e.categoryShare*100)+(state.preview?' preview':' active')+' category share × '+GradeMath.format(e.weightedPossible,4)+' / '+GradeMath.format(e.categoryPossible,4)+(state.preview?' preview':' counted')+' category points'));
+      else detailText.append(note(GradeMath.format(e.weightedPossible,4)+' / '+GradeMath.format(state.totalPossible,4)+(state.preview?' preview':' counted')+' points'));
+      if(e.multiplier!==1)detailText.append(note(`Counts as ${GradeMath.format(e.multiplier)} assignments: ${GradeMath.format(e.possible)} possible points × ${GradeMath.format(e.multiplier)} = ${GradeMath.format(e.weightedPossible)} weighted points.`));
+      if(e.ungraded)detailText.append(note('No grade is assigned to this work in the map. It is not counted as a zero.'));
     };
     const select=e=>{
       weightMapSelection=e.id;show(e);
       for(const item of items){const chosen=item.entry.id===e.id;item.circle?.setAttribute('aria-pressed',String(chosen));item.label.setAttribute('aria-pressed',String(chosen));}
     };
     for(const e of layoutWeightCircles(state.entries).circles){
-      const diameter=e.radius*2,number=e.number,weightText=e.share===0?'0% — category does not count':weightPercent(e.weight)+' of grade';
-      const description=e.name+'; '+e.category+'; '+scoreText(e)+'; '+weightText;
+      const diameter=e.radius*2,number=e.number,labelWeight=weightText(e);
+      const description=e.name+'; '+e.category+'; '+scoreText(e)+'; '+labelWeight;
       // Zero-area assignments remain reachable by their list button. A
       // minimum-sized circle would incorrectly imply a positive weight.
       let circle=null;
       if(e.share>0){
-        circle=button(diameter>=34?number:'',()=>select(e),'ap-weight-circle');
+        circle=button(diameter>=34?number:'',()=>select(e),'ap-weight-circle'+(e.ungraded?' ap-weight-circle-ungraded':''));
         circle.style.width=diameter+'px';circle.style.height=diameter+'px';circle.style.backgroundColor=e.color;
         circle.style.fontSize=Math.min(26,Math.max(12,diameter/5))+'px';circle.title=description;
         circle.setAttribute('aria-label',description);circle.setAttribute('data-assignment-id',e.id);circle.setAttribute('data-radius',String(e.radius));
       }
       const label=button('',()=>select(e),'ap-weight-item');label.setAttribute('data-assignment-id',e.id);
       label.setAttribute('aria-label',description);
-      const swatch=el('span',number,{class:'ap-weight-number'+(e.share===0?' ap-weight-number-zero':''),'aria-hidden':'true'});if(e.share>0)swatch.style.backgroundColor=e.color;
-      const labelText=el('span',null,{class:'ap-weight-label'});labelText.append(el('strong',e.name),el('small',e.category+' · '+weightText));
+      const swatch=el('span',number,{class:'ap-weight-number'+(!(e.share>0)?' ap-weight-number-zero':''),'aria-hidden':'true'});if(e.share>0)swatch.style.backgroundColor=e.color;
+      const labelText=el('span',null,{class:'ap-weight-label'});labelText.append(el('strong',e.name),el('small',e.category+' · '+(e.ungraded?'Ungraded · ':'')+labelWeight));
       label.append(swatch,labelText);
       for(const node of [circle,label].filter(Boolean)){
         node.addEventListener('focus',()=>select(e));
@@ -3936,13 +4868,19 @@ window.addEventListener('pagehide',abortScheduleRequests);
     }
     content.append(circleBox,detail,list);
     select(state.entries.find(e=>e.id===weightMapSelection)||state.entries[0]);
-    const omitted=state.ungradedCount+state.excludedCount;
-    const explanation=state.rules.mode==='weighted'?'Positive category weights are shared among categories with counted scores. Assignments in 0% categories stay in the list and have no circle. As more work is graded, these shares can change.':'Shares use each assignment’s possible points divided by all counted possible points.';
-    content.append(note(explanation+(omitted?' '+omitted+' ungraded or excluded assignment'+(omitted===1?' has':'s have')+' no circle.':'')));
+    const explanation=state.rules.mode==='weighted'?
+      (state.preview?'Positive category weights are shared among categories with known possible points in this preview.':'Positive category weights are shared among categories with counted scores.')+' Assignments in 0% categories stay in the list and have no circle. As more work is graded, these shares can change.':
+      'Shares use each assignment’s possible points divided by all '+(state.preview?'known possible points in this preview.':'counted possible points.');
+    const omitted=[];
+    if(!state.showUngraded&&state.ungradedCount)omitted.push(state.ungradedCount+' ungraded assignment'+(state.ungradedCount===1?' is':'s are')+' hidden.');
+    if(state.excludedCount)omitted.push(state.excludedCount+' excluded assignment'+(state.excludedCount===1?' is':'s are')+' hidden.');
+    const unknown=state.entries.filter(e=>e.weightUnavailable).length;
+    if(unknown)omitted.push(unknown+' assignment'+(unknown===1?' has':'s have')+' unknown weight and stay'+(unknown===1?'s':'')+' in the list without a circle.');
+    content.append(note([explanation,...omitted].join(' ')));
     if(state.rules.scoreFloor!==null&&state.rules.scoreFloor!==undefined||state.rules.scoreCeiling!==null&&state.rules.scoreCeiling!==undefined){
-      content.append(note('Aeries score limits are included when checking the totals. Circle colors use posted scores; circle sizes use counted possible points.'));
+      content.append(note('Aeries score limits are included when checking the totals. Graded circle colors use posted scores; circle sizes use '+(state.preview?'preview':'counted')+' possible points.'));
     }
-    content.append(note(state.rules.averageMaximum?'Weights are checked against the displayed Aeries category averages and overall grade. Each assignment uses a four-point scale.':'Weights are checked against the displayed Aeries totals. They describe the current grade, not historical changes or future replacement rules.'));
+    content.append(note(state.preview?'Posted totals are checked against Aeries. Preview shares include ungraded work with known weights and do not change your current grade or apply future replacement rules.':state.rules.averageMaximum?'Weights are checked against the displayed Aeries category averages and overall grade. Each assignment uses a four-point scale.':'Weights are checked against the displayed Aeries totals. They describe the current grade, not historical changes or future replacement rules.'));
   }
   const host=el('div',null,{id:'ap-playground-host','data-ap-owned':'panel'});
   const root=host.attachShadow({mode:'open'});
@@ -3955,7 +4893,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
   dialog{margin:auto;padding:0;border:1px solid #d6e1ec;border-radius:20px;background:#fff;color:#1e293b;width:min(1050px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;box-shadow:0 22px 100px #102a4b45;font-family:inherit;font-size:14px;line-height:1.5}dialog::backdrop{background:#122a466b}
   .ap-top{padding:22px 26px 14px;display:flex;justify-content:space-between;align-items:start;gap:18px;border-bottom:1px solid #e2e8f0}.ap-eyebrow{text-transform:uppercase;letter-spacing:1.8px;font-size:10px;font-weight:700;color:#3d6590;margin:0 0 5px}h1{font-size:25px;margin:0;letter-spacing:-.6px}h2{font-size:20px;margin:0 0 8px}h3{font-size:15px;margin:0 0 9px}p{margin:8px 0} .ap-close{font-size:23px;border:0;background:#eef3f9;border-radius:50%;padding:0;width:34px;height:34px;flex-shrink:0}
   .ap-tabs{display:flex;gap:5px;padding:12px 26px 0;background:#fafcfe;flex-wrap:wrap}.ap-tabs button{border-color:transparent;background:transparent;padding:9px 13px}.ap-tabs button[aria-selected=true]{background:#e8f0fc;color:#1d4ed8;border-color:#c7dafb}.ap-content{padding:24px 26px;min-height:200px}.ap-footer{padding:11px 26px;background:#f7f9fc;border-top:1px solid #e2e8f0;font-size:11px;color:#55708d}
-  .ap-muted{color:#536981;font-size:12px}.ap-error{color:#b42318;font-size:12px;white-space:pre-wrap}.ap-primary{background:#245de8;color:#fff;border-color:#245de8}.ap-primary:hover{background:#1d4ed8}.ap-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.ap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:15px}.ap-box{border:1px solid #dbe4ef;border-radius:12px;padding:16px;margin-bottom:15px;background:#fff}.ap-pill{display:inline-block;border:1px solid #bdd4f6;border-radius:99px;background:#eff6ff;padding:3px 8px;font-size:11px;color:#234d78}.ap-field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#475d75}.ap-toggle{display:flex;align-items:center;gap:9px;font-size:13px;padding:7px 0}.ap-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:#50657c;font-size:11px;background:#f6f9fc}th,td{padding:9px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}td input{max-width:100%}.ap-course-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}.ap-course-title{font-size:15px;font-weight:700;margin:0 0 5px}.ap-result{font-size:30px;font-weight:700;color:#234c7d;font-variant-numeric:tabular-nums}.ap-empty{padding:28px;border:1px dashed #bdcbdc;border-radius:12px;text-align:center;color:#536981}.ap-banner{padding:12px 15px;border-radius:10px;background:#eff6ff;border:1px solid #c9dcf8;margin-bottom:16px;font-size:12px}.ap-saving{min-height:18px}
+  .ap-muted{color:#536981;font-size:12px}.ap-error{color:#b42318;font-size:12px;white-space:pre-wrap}.ap-primary{background:#245de8;color:#fff;border-color:#245de8}.ap-primary:hover{background:#1d4ed8}.ap-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.ap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:15px}.ap-box{min-width:0;overflow-wrap:anywhere;border:1px solid #dbe4ef;border-radius:12px;padding:16px;margin-bottom:15px;background:#fff}.ap-pill{display:inline-block;border:1px solid #bdd4f6;border-radius:99px;background:#eff6ff;padding:3px 8px;font-size:11px;color:#234d78}.ap-field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#475d75}.ap-toggle{display:flex;align-items:center;gap:9px;font-size:13px;padding:7px 0}.ap-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:#50657c;font-size:11px;background:#f6f9fc}th,td{padding:9px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}td input{max-width:100%}.ap-course-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}.ap-course-title{font-size:15px;font-weight:700;margin:0 0 5px}.ap-result{font-size:30px;font-weight:700;color:#234c7d;font-variant-numeric:tabular-nums}.ap-empty{padding:28px;border:1px dashed #bdcbdc;border-radius:12px;text-align:center;color:#536981}.ap-banner{padding:12px 15px;border-radius:10px;background:#eff6ff;border:1px solid #c9dcf8;margin-bottom:16px;font-size:12px}.ap-saving{min-height:18px}
   @media(max-width:600px){.ap-top{padding:18px}.ap-content{padding:18px}.ap-tabs{padding:9px 12px 0}.ap-footer{padding:12px 18px}.ap-course-grid{grid-template-columns:1fr}dialog{width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}.ap-grid{grid-template-columns:1fr}}
   @media print{:host{display:none!important}}
   `;
@@ -3963,7 +4901,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
   const top=el('div',null,{class:'ap-top'}),heading=el('div');heading.append(el('p','Your local dashboard toolkit',{class:'ap-eyebrow'}),el('h1','Aeries Playground',{id:'ap-title'}),note('Make your courses yours. Explore the numbers.'));
   const close=button('×',()=>dialog.close(),'ap-close');close.setAttribute('aria-label','Close Playground');top.append(heading,close);
   const tabs=el('div',null,{class:'ap-tabs',role:'tablist','aria-label':'Playground sections'});
-  const content=el('div',null,{class:'ap-content',role:'tabpanel',id:'ap-content'});
+  const content=el('div',null,{class:'ap-content',role:'tabpanel',id:'ap-content',tabindex:'0'});
   for(const event of ['input','change'])content.addEventListener(event,()=>{if(activeTab==='courses')coursesFormDirty=true;});
   const footer=el('div',null,{class:'ap-footer'}),status=el('span');footer.append(status);
   const tabsByName={courses:'Courses',weights:'Weight map',settings:'Settings'};
@@ -4003,12 +4941,24 @@ window.addEventListener('pagehide',abortScheduleRequests);
     let footer = null, frame = null, toggleButton = null, message = null;
     let ready = false, wanted = false, failed = false, listening = null, deadline = null;
     let playbackDeadline = null, pendingPlayback = null, generation = 0;
+    let settingsButton = null, settingsMessage = null, statusText = 'KBAR is stopped.';
 
     function paint(text) {
-      if (!toggleButton) return;
-      toggleButton.textContent = wanted ? 'Pause KBAR' : 'Play KBAR';
-      toggleButton.setAttribute('aria-pressed', String(wanted));
-      if (text !== undefined) message.textContent = text;
+      if (text !== undefined) statusText = text;
+      if (toggleButton) {
+        toggleButton.textContent = wanted ? 'Pause KBAR' : 'Play KBAR';
+        toggleButton.setAttribute('aria-pressed', String(wanted));
+      }
+      if (message) message.textContent = statusText;
+      if (settingsButton) {
+        settingsButton.textContent = wanted ? 'Pause KBAR (P)' : failed ? 'Retry KBAR (P)' : 'Play KBAR (P)';
+        settingsButton.setAttribute('aria-pressed', String(wanted));
+        settingsButton.disabled = !db.settings.enabled;
+      }
+      if (settingsMessage) settingsMessage.textContent = statusText;
+    }
+    function attachControls(control,status) {
+      settingsButton = control; settingsMessage = status; paint();
     }
     function post(data) {
       if (frame?.isConnected) frame.contentWindow?.postMessage(JSON.stringify(data), origin);
@@ -4026,7 +4976,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       clearTimeout(playbackDeadline);
       pendingPlayback = wanted ? 1 : 2;
       command(wanted ? 'playVideo' : 'pauseVideo');
-      paint(wanted ? 'Starting KBAR…' : 'Paused · P to resume');
+      paint(wanted ? 'Starting KBAR…' : 'Pausing KBAR…');
       playbackDeadline = setTimeout(() => {
         const wasStarting = wanted;
         pendingPlayback = null;
@@ -4053,6 +5003,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       if (data.event === 'onError') {
         clearLoading(); clearTimeout(playbackDeadline);
         pendingPlayback = null; wanted = false; failed = true;
+        command('pauseVideo');
         const errors = {
           2:'YouTube could not load this video.',
           5:'YouTube playback is unavailable in this browser.',
@@ -4061,15 +5012,21 @@ window.addEventListener('pagehide',abortScheduleRequests);
           150:'This video cannot be played here.',
           153:'YouTube could not verify this embed.'
         };
-        paint((errors[data.info] || 'YouTube could not play KBAR.') + ' Try again or open it on YouTube.');
+        const reason = Number.isInteger(data.info) && Object.hasOwn(errors,data.info) ? errors[data.info] : 'YouTube could not play KBAR.';
+        paint(reason + ' Try again or open it on YouTube.');
         return;
       }
       if (data.event === 'onAutoplayBlocked') {
         clearTimeout(playbackDeadline); pendingPlayback = null; wanted = false;
+        command('pauseVideo');
         paint('Browser blocked playback. Press P again or use Settings to retry.');
         return;
       }
       if (data.event !== 'onStateChange' || !Number.isInteger(data.info)) return;
+      // A late play acknowledgement must not undo a pause, timeout, or error.
+      // Retain the latest user intent and repeat pause if the player starts late.
+      if (data.info === 1 && !wanted) { command('pauseVideo'); return; }
+      if (!ready || failed) return;
       // An unstarted, ended, or cued player is also stopped. It need not
       // emit state 2 when P cancels playback before the first play begins.
       if (pendingPlayback === 2 && [-1,0,5].includes(data.info)) {
@@ -4100,6 +5057,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       footer = frame = toggleButton = message = null;
       pendingPlayback = null;
       ready = wanted = failed = false;
+      paint('KBAR is stopped.');
     }
     function create() {
       const instance = ++generation;
@@ -4133,7 +5091,9 @@ window.addEventListener('pagehide',abortScheduleRequests);
       frame.addEventListener('load', listen);
       frame.addEventListener('error', () => {
         if (instance !== generation) return;
-        clearLoading(); wanted = false; failed = true;
+        clearLoading(); clearTimeout(playbackDeadline); pendingPlayback = null;
+        wanted = false; failed = true;
+        command('pauseVideo');
         paint('YouTube could not load. Try again or open it on YouTube.');
       });
       toggleButton = button('Pause KBAR', toggle);
@@ -4154,7 +5114,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
         clearLoading(); wanted = false; failed = true;
         paint('YouTube is taking too long. Try again with P or the Settings playback control.');
       }, 15000);
-      paint();
+      paint('Loading KBAR…');
     }
     function toggle() {
       if (!db.settings.enabled) return;
@@ -4167,7 +5127,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
     function reconcile() {
       if (!db.settings.enabled || (footer && !footer.isConnected)) destroy();
     }
-    return {toggle,destroy,reconcile};
+    return {toggle,destroy,reconcile,attachControls};
   })();
   function kbarShortcut(event) {
     if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.key?.toLowerCase() !== 'p') return;
@@ -4185,20 +5145,21 @@ window.addEventListener('pagehide',abortScheduleRequests);
     content.dataset.tab=name;
     for(const b of tabs.children){const chosen=b.dataset.tab===name;b.setAttribute('aria-selected',chosen?'true':'false');b.tabIndex=chosen?0:-1;}
     content.setAttribute('aria-labelledby','ap-tab-'+name);
-    if(storageError)content.append(note(storageError,'ap-error'));
+    content.append(storageStatusNote());
     if(!db.settings.enabled)content.append(note('Playground is paused. Enable it in Settings to show page enhancements.','ap-banner'));
     const features={weights:'weightMap'};
     const feature=features[name];
     if(feature && (!db.settings.enabled || !db.settings[feature])){
-      content.append(note(`${tabsByName[name]} is turned off. Your saved data is kept.`, 'ap-empty'),button('Enable '+tabsByName[name],()=>{if(!db.settings.enabled)setToggle('enabled',true);setToggle(feature,true);renderTab(name);},'ap-primary'));
+      const enableLabel=db.settings.enabled?'Enable '+tabsByName[name]:'Enable Playground and '+tabsByName[name].toLowerCase();
+      content.append(note(`${tabsByName[name]} is turned off. The enable button also resumes Playground if paused and can resume previously enabled schedules. Saved settings are kept.`, 'ap-empty'),button(enableLabel,()=>{if(!db.settings.enabled)setToggle('enabled',true);setToggle(feature,true);renderTab(name);},'ap-primary'));
     }else if(name==='courses')renderCourses();
     else if(name==='weights')renderWeightMap();else renderSettings();
   }
   function renderCourses(){
-    content.append(el('h2','Courses & class periods'),note('Your display names appear on the dashboard. Hover over a name to see the original. Dashboard grade colors and number grades are controlled in Settings. Class periods connect your courses to the MVHS next-class widget. Check the honors/AP courses that receive weighted GPA bonus points, then save course settings.'));
+    content.append(el('h2','Courses & class periods'),note('Edit the courses discovered in this profile/year, then choose Save course settings before changing tabs. Names and icons customize the dashboard; hover a name to see the original. Periods match visible courses to the MVHS schedule. Check Honors/AP only for courses eligible for the supported GPA bonus. Colors and numeric display are in Settings.'));
     const p=profile(),entries=Object.entries(p.courses);
     renderedCourseKeys=JSON.stringify(Object.keys(p.courses));coursesFormDirty=false;
-    if(!entries.length){content.append(note('Open your Aeries dashboard once to discover your courses.','ap-empty'));return;}
+    if(!entries.length){content.append(note('Open your Aeries dashboard to discover its courses, or open a recognized gradebook to discover that course.','ap-empty'));return;}
     const grid=el('div',null,{class:'ap-course-grid'});content.append(grid);const controls=[];
     for(const [key,c] of entries){
       const box=el('div',null,{class:'ap-box'});box.append(el('p',c.title,{class:'ap-course-title'}));
@@ -4210,14 +5171,14 @@ window.addEventListener('pagehide',abortScheduleRequests);
       const detected=live?.schedulePeriod;
       const schedulePeriod=input(c.schedulePeriod);schedulePeriod.maxLength=12;schedulePeriod.placeholder=detected?`Automatic: Period ${detected}`:'Not detected — enter period';
       schedulePeriod.setAttribute('aria-label',`${c.title} class period`);
-      box.append(field('Class period (optional override)',schedulePeriod),note(detected?`Aeries shows Period ${detected}. Leave blank to use it.`:'Enter the period from your class schedule, for example 1 or 7.'));
+      box.append(field('Class period (optional override)',schedulePeriod),note(detected?`Aeries shows Period ${detected}. Leave blank to use it.`:'Enter the exact period from your class schedule, such as 1, 7, or 2A. Suffixes matter when matching the schedule.'));
       const gpaWeighted=input('', 'checkbox');gpaWeighted.checked=c.gpaWeighted===true;
       gpaWeighted.setAttribute('aria-label',`Honors/AP bonus for ${c.title}`);
       const gpaToggle=el('label',null,{class:'ap-toggle'});gpaToggle.append(gpaWeighted,el('span','Honors/AP — weighted GPA bonus'));
-      box.append(gpaToggle,note('Weighted GPA: A = 5, B = 4, C = 3, D = 1, F = 0. Unchecked classes use the unweighted scale.'));
+      box.append(gpaToggle,note('For included courses, checked Honors/AP uses A = 5, B = 4, C = 3, D = 1, F = 0 in weighted GPA. It does not include an excluded course. Choose included courses in the dashboard GPA details.'));
       const scale=el('select');for(const [value,label] of [['percent','Percentage'],['average','Average points']])scale.append(el('option',label,{value}));scale.value=c.scale;
       const row2=el('div',null,{class:'ap-row'});row2.append(field('Bar scale',scale),field('Bar minimum',min),field('Bar maximum',max));box.append(row2);
-      const custom=input(Boolean(c.customCutoffs),'checkbox');custom.checked=Boolean(c.customCutoffs);const toggle=el('label',null,{class:'ap-toggle'});toggle.append(custom,el('span','Custom thresholds for this course'));box.append(toggle);
+      const custom=input(Boolean(c.customCutoffs),'checkbox');custom.checked=Boolean(c.customCutoffs);const toggle=el('label',null,{class:'ap-toggle'});toggle.append(custom,el('span','Custom ordinary thresholds for this course'));box.append(toggle);
       const cutrow=el('div',null,{class:'ap-row'});const values=cutoffs(c);const nums=values.map((n,i)=>{const v=input(n,'number');v.step='any';v.min='0';v.style.width='70px';cutrow.append(field(['4 ≥','3 ≥','2 ≥'][i],v));return v;});cutrow.hidden=!custom.checked;custom.addEventListener('change',()=>cutrow.hidden=!custom.checked);box.append(cutrow);
       controls.push({key,nick,icon,schedulePeriod,gpaWeighted,min,max,scale,custom,nums});grid.append(box);
     }
@@ -4229,23 +5190,25 @@ window.addEventListener('pagehide',abortScheduleRequests);
   function renderSettings(){
     content.append(el('h2','Make it yours'));
     const draft=clone(db.settings),toggles={},grid=el('div',null,{class:'ap-grid'}),box=el('div',null,{class:'ap-box'});
-    for(const [key,label] of Object.entries({enabled:'Enable Playground',dashboardColors:'Dashboard grade colors',numericGrades:'Show 4/3/2/1 on dashboard',overallGrade:'Overall grade / GPA above classes',nextClass:'What class is next (MVHS)',nicknames:'Course nicknames & icons',bars:'Grade progress bars',detailsColors:'Grade colors on details page',impacts:'Assignment impact labels on the page',precise:'Ridiculously precise mode',categorySpotlight:'Category filter on gradebook pages',weightMap:'Assignment weight map'})){
+    for(const [key,label] of Object.entries({enabled:'Enable Playground',dashboardColors:'Dashboard grade colors',numericGrades:'Show 5/4/3/2/1 on dashboard',overallGrade:'Overall grade / GPA above classes',trendPredictions:'Show regression predictions',nextClass:'What class is next (MVHS)',nicknames:'Course nicknames & icons',bars:'Grade progress bars',detailsColors:'Grade colors on details page',impacts:'Assignment impact labels on the page',precise:'Ridiculously precise mode',categorySpotlight:'Category filter on gradebook pages',weightMap:'Assignment weight map'})){
       const n=input('', 'checkbox');n.checked=draft[key];toggles[key]=n;n.addEventListener('change',()=>setToggle(key,n.checked));const l=el('label',null,{class:'ap-toggle'});l.append(n,el('span',label));box.append(l);
       if(key==='nextClass'){
-        const explanation=note('Off by default. Turning this on allows public schedule and clock requests to mvhs.io’s Firebase service and bell.plus. No grades or course data are sent; these services can see your IP address. Turning it off cancels requests in this tab. Reload other Aeries tabs promptly; they keep old settings and can continue requests or save the old opt-in again.');
+        const explanation=note('Off by default. Turning this on allows public schedule and clock requests to mvhs.io’s Firebase service and bell.plus. No grades or course data are sent; these services can see your IP address. Turning it off requests cancellation and ignores late responses in this tab. Reload other Aeries tabs promptly; they keep old settings and can continue requests or save the old opt-in again.');
         explanation.id='ap-schedule-consent';n.setAttribute('aria-describedby',explanation.id);box.append(explanation);
       }
     }
-    box.append(note('Toggles apply and save immediately. Impact estimates and the weight map use the open gradebook’s scores and grading rules.'));
-    box.append(note('Number grades replace only the dashboard letter: 4, 3, 2, or 1 from your thresholds. The posted percentage or average stays visible. Turn this off to show the original letters.'));
-    box.append(note('With 4/3/2/1 enabled, the overall summary displays the average of your threshold-based class ratings; its color indicates the overall band. With it disabled, Current-year GPA displays both unweighted and weighted averages of posted letters. Unweighted A/B/C/D/F = 4/3/2/1/0; honors/AP classes you check use 5/4/3/1/0 for weighted GPA. Select them in Courses or in the GPA details. Both averages ignore plus/minus signs and thresholds.'));
-    box.append(note('Precise mode shows up to 8 decimals for calculated percentages and impact estimates, and keeps the precision Aeries actually displays. Raw-score conversion always rounds gradebook points down to 2 decimals.'));
+    box.append(note('Toggles apply immediately and attempt to save automatically. Colors, thresholds, profile, and year need Save settings below; save them before changing tabs. Use the gradebook toolbar for score testing and the Weight map tab for posted assignment weights.'));
+    box.append(note('Number grades replace only the dashboard letter: 5 above the bonus threshold, otherwise 4, 3, 2, or 1 from your ordinary thresholds. The posted percentage or average stays visible. Turn this off to show the original letters.'));
+    box.append(note('Leave 5/4/3/2/1 off to see both GPAs from posted letters. In the dashboard GPA details, choose included courses and check eligible Honors/AP courses. Both averages use equal course weights and ignore plus/minus: A/B/C/D/F = 4/3/2/1/0, or 5/4/3/1/0 for checked courses in weighted GPA. Turn 5/4/3/2/1 on for an average of custom class ratings; its color shows the overall band.'));
+    box.append(note('Precise mode shows up to 8 decimals for supported calculated values and impacts. Native labels keep their posted formatting; matching on-page data may supply more precise input scores independently of this setting. Raw-score conversion always rounds gradebook points down to 2 decimals.'));
     const musicBox=el('div',null,{class:'ap-box'});
-    musicBox.append(el('h3','KBAR music · P'),note('With Settings closed, press P outside editable controls to play or pause the English KBAR video on loop. The YouTube player stays hidden outside the visible layout and does not add page scroll space. Use the buttons here to control or close it.'));
+    musicBox.append(el('h3','KBAR music · P'),note('With Playground enabled and this dialog closed, press P outside editable controls to request play/pause. The looping English KBAR player is offscreen; its reported status appears below. If silent, close the player and retry or use Open on YouTube below.'));
     musicBox.append(note('Starting KBAR connects to YouTube. It may collect playback information and show ads. Playground sends no grades or course data. Close the player to stop and unload it; P pauses it.'));
-    const musicButton=button('Play / pause KBAR (P)',()=>kbar.toggle());musicButton.disabled=!db.settings.enabled;
+    const musicButton=button('Play KBAR (P)',()=>kbar.toggle()),musicStatus=note('');
+    musicStatus.setAttribute('role','status');musicStatus.setAttribute('aria-live','polite');
+    kbar.attachControls(musicButton,musicStatus);
     toggles.enabled.addEventListener('change',()=>{musicButton.disabled=!db.settings.enabled;});
-    musicBox.append(musicButton,button('Close KBAR player',()=>kbar.destroy()));
+    musicBox.append(musicButton,button('Close KBAR player',()=>kbar.destroy()),musicStatus);
     const musicSource=note('If playback is blocked or unavailable, open the original video on YouTube (opens a new tab): ');
     musicSource.append(el('a','Open on YouTube',{href:'https://www.youtube.com/watch?v=sasjlpt7zWM',
       target:'_blank',rel:'noopener noreferrer',referrerpolicy:'no-referrer'}));
@@ -4254,43 +5217,75 @@ window.addEventListener('pagehide',abortScheduleRequests);
     musicLinks.append(el('a','YouTube terms',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer'}),document.createTextNode(' · '),el('a','Google privacy policy',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer'}));
     musicBox.append(musicLinks);box.append(musicBox);
     const scopeBox=el('div',null,{class:'ap-box'});scopeBox.append(el('h3','Separate course settings'));
-    const scopeInput=input(draft.profile),yearInput=input(draft.year);scopeInput.maxLength=60;yearInput.maxLength=4;scopeBox.append(field('Settings profile',scopeInput),field('School-year starting year',yearInput),note('Use a separate profile for each student or account. Change this before switching students; the script does not read account identity. Use a new year to start fresh.'));
+    const scopeInput=input(draft.profile),yearInput=input(draft.year);scopeInput.maxLength=60;yearInput.maxLength=4;scopeBox.append(field('Settings profile',scopeInput),field('School-year starting year',yearInput),note('When changing students, close other Aeries tabs first, pause Playground here, and reopen Settings to check for storage errors. Switch the Aeries account, then save profile/year here while paused and re-enable. Active Playground discovers the current page into the selected profile. Labels are manual and case-sensitive; score matching does not select them.'));
     grid.append(box,scopeBox);content.append(grid);
-    const colorBox=el('div',null,{class:'ap-box'});colorBox.append(el('h3','Grade colors & thresholds'),note('These settings control dashboard colors and number grades, progress bars, and grade-details colors. Course-specific thresholds override these defaults.'));
-    const colorRows=[];for(let i=0;i<4;i++){const r=el('div',null,{class:'ap-row'});const color=input(draft.colors[i],'color');color.setAttribute('aria-label','Band '+(i+1)+' color');r.append(field(['4 · top band','3 · second band','2 · third band','1 · below all cutoffs'][i],color));let percent=null,avg=null;if(i<3){percent=input(draft.cutoffs[i],'number');avg=input(draft.averageCutoffs[i],'number');percent.step=avg.step='any';r.append(field('Percentage ≥',percent),field('Average ≥',avg));}colorRows.push({color,percent,avg});colorBox.append(r);}content.append(colorBox);
+    const colorBox=el('div',null,{class:'ap-box'});colorBox.append(el('h3','Grade colors & thresholds'),note('The 5 bonus band applies strictly above its global threshold; exactly 100% or 4 uses ordinary bands with the defaults. The remaining 4/3/2/1 cutoffs allow course-specific overrides. Colors also apply to bars, grade details, and graded map entries. Letter-based GPA is unchanged. Choose Save settings to apply this form.'));
+    const bonusRow=el('div',null,{class:'ap-row'}),bonusColor=input(bonusBandColor(),'color'),bonusPercent=input(bonusCutoff('percent'),'number'),bonusAverage=input(bonusCutoff('average'),'number');
+    bonusColor.setAttribute('aria-label','Band 5 color');bonusColor.id='ap-bonus-color';bonusPercent.id='ap-bonus-percent-cutoff';bonusAverage.id='ap-bonus-average-cutoff';
+    bonusPercent.min=bonusAverage.min='0';bonusPercent.step=bonusAverage.step='any';
+    bonusRow.append(field('5 · bonus band',bonusColor),field('Percentage >',bonusPercent),field('Average >',bonusAverage));colorBox.append(bonusRow);
+    const colorRows=[];for(let i=0;i<4;i++){const r=el('div',null,{class:'ap-row'});const color=input(draft.colors[i],'color');color.setAttribute('aria-label','Band '+(4-i)+' color');r.append(field(['4 · highest ordinary band','3 · ordinary band','2 · ordinary band','1 · below all cutoffs'][i],color));let percent=null,avg=null;if(i<3){percent=input(draft.cutoffs[i],'number');avg=input(draft.averageCutoffs[i],'number');percent.step=avg.step='any';r.append(field('Percentage ≥',percent),field('Average ≥',avg));}colorRows.push({color,percent,avg});colorBox.append(r);}content.append(colorBox);
     const message=note('','ap-saving');content.append(button('Save settings',()=>{
       const cut=colorRows.slice(0,3).map(r=>GradeMath.parseNumber(r.percent.value)),avg=colorRows.slice(0,3).map(r=>GradeMath.parseNumber(r.avg.value));
+      const bonusPercentValue=GradeMath.parseNumber(bonusPercent.value),bonusAverageValue=GradeMath.parseNumber(bonusAverage.value);
+      if(bonusPercentValue===null||bonusPercentValue<0||bonusAverageValue===null||bonusAverageValue<0||!/^#[0-9a-f]{6}$/i.test(bonusColor.value)){message.textContent='Use finite nonnegative bonus thresholds and a six-digit hex bonus color.';message.className='ap-error';return;}
       if(!validCutoffs(cut)||!validCutoffs(avg)||(yearInput.value.trim()&&!/^\d{4}$/.test(yearInput.value.trim()))){message.textContent='Use descending nonnegative thresholds and a four-digit year if supplied.';message.className='ap-error';return;}
-      const scopeChanged=draft.profile!==scopeInput.value.trim() || draft.year!==yearInput.value.trim();
-      db.settings={...draft,...Object.fromEntries(Object.entries(toggles).map(([k,n])=>[k,n.checked])),scheduleNetworkConsent:db.settings.scheduleNetworkConsent,cutoffs:cut,averageCutoffs:avg,colors:colorRows.map(r=>r.color.value),profile:scopeInput.value.trim(),year:yearInput.value.trim()};
+      const scopeChanged=db.settings.profile.trim()!==scopeInput.value.trim() || db.settings.year.trim()!==yearInput.value.trim();
+      db.settings={...db.settings,...Object.fromEntries(Object.entries(toggles).map(([k,n])=>[k,n.checked])),scheduleNetworkConsent:db.settings.scheduleNetworkConsent,cutoffs:cut,averageCutoffs:avg,colors:colorRows.map(r=>r.color.value),bonusColor:bonusColor.value,bonusPercentCutoff:bonusPercentValue,bonusAverageCutoff:bonusAverageValue,profile:scopeInput.value.trim(),year:yearInput.value.trim()};
       if(scopeChanged){closeGradeLab();selectedCourse='';detectedCourseKey='';annotationSources.clear();nativePageState=null;clearAnnotations();clearWeightMapPage();clearCategorySpotlight();}
       if(!db.settings.impacts)clearImpactLabels();
 
       const ok=persist();restoreTitles();scan();message.className=ok?'ap-muted':'ap-error';message.textContent=ok?'Saved.':storageError;
     },'ap-primary'),message);
-    const local=el('div',null,{class:'ap-box'});local.append(el('h3','Saved settings'),note('Your userscript manager stores preferences, course names and aliases, and grading-rule references. Posted grades and hypothetical scores are not saved. Disable manager sync if you want settings kept on one device.'),note('Clear saved settings removes profiles, course customizations, and grading rules, then pauses Playground. Reload other Aeries tabs afterward. This does not remove copies held in manager sync or backups.'));
+    const local=el('div',null,{class:'ap-box'});local.append(el('h3','Saved settings'),note('Your userscript manager stores preferences, discovered course names/keys, customizations, grading rules and drafts, and replacement assignment references. Posted grades, hypothetical scores, and ranges are not saved. Review manager sync/backups if you want configuration kept on one device.'),note('Clear saved settings removes profiles, course customizations, and grading rules, then pauses Playground. Reload other Aeries tabs afterward. This does not remove copies held in manager sync or backups.'));
     const clearMessage=note('','ap-saving');local.append(button('Clear saved settings and pause',()=>{
       if(!window.confirm('Clear all Aeries Playground settings, profiles, course customizations, and grading rules? Playground will be paused.'))return;
       if(clearSavedSettings()){renderTab('settings');content.append(note('Saved settings cleared. Playground is paused. Reload other Aeries tabs.'));}
       else {clearMessage.className='ap-error';clearMessage.textContent=storageError;}
     }),clearMessage);content.append(local);
   }
-  let scanTimer;
-  const observer=new MutationObserver(mutations=>{
-    const useful=mutations.some(m=>{
-      const target=m.target.nodeType===Node.ELEMENT_NODE?m.target:m.target.parentElement;
-      if(target?.closest('[data-ap-owned]'))return false;
-      if(m.type==='childList'&&[...m.addedNodes,...m.removedNodes].length&&[...m.addedNodes,...m.removedNodes].every(n=>n.nodeType===Node.ELEMENT_NODE&&n.matches?.('[data-ap-owned]')))return false;
-      if(m.type==='attributes')return target?.matches('.classesSection') || Boolean(target?.querySelector('.classesSection'));
-      const tracked='.classesSection,table,select[id$="_dlGN"],input[id$="_chkMissingAssignmentOnly"]';
-      return target?.closest(tracked) || [...m.addedNodes,...m.removedNodes].some(n=>n.nodeType===Node.ELEMENT_NODE&&(n.matches?.(tracked)||n.querySelector?.(tracked)));
-    });
-    if(useful){clearTimeout(scanTimer);scanTimer=setTimeout(scan,160);}
+  let scanTimer,pageSuspended=false;
+  function scheduleScan(){
+    if(pageSuspended)return;
+    clearTimeout(scanTimer);scanTimer=setTimeout(scan,160);
+  }
+  function pageMutationRelevant(m){
+    const target=m.target.nodeType===Node.ELEMENT_NODE?m.target:m.target.parentElement;
+    if(target?.closest('[data-ap-owned]'))return false;
+    if(m.type==='childList'&&[...m.addedNodes,...m.removedNodes].length&&[...m.addedNodes,...m.removedNodes].every(n=>n.nodeType===Node.ELEMENT_NODE&&n.matches?.('[data-ap-owned]')))return false;
+    if(m.type==='attributes'){
+      if(target?.matches('.gradebook-trend-click-hint img, img[class*="gradebook-trend-"]') || target?.nextElementSibling?.matches?.('[data-ap-owned="trend-prediction"]') || target?.matches('a.gradebook-trend-click-hint'))return true;
+      if(target?.matches('.classesSection') || target?.querySelector('.classesSection'))return true;
+      if(!target?.closest('.classesSection'))return false;
+      if(m.attributeName!=='style')return true;
+      // Visibility changes on individual cards affect the overall summary.
+      // Ignore our own color/font changes so scans cannot feed the observer.
+      const previous=document.createElement('span');previous.style.cssText=m.oldValue||'';
+      return ['display','visibility','content-visibility'].some(property=>
+        previous.style.getPropertyValue(property)!==target.style.getPropertyValue(property)
+        || previous.style.getPropertyPriority(property)!==target.style.getPropertyPriority(property));
+    }
+    const tracked='.classesSection,.classSummaryContainer,#gridClasses,.gradebook-trend-click-hint,table,select[id$="_dlGN"],input[id$="_chkMissingAssignmentOnly"]';
+    return Boolean(target?.closest(tracked) || [...m.addedNodes,...m.removedNodes].some(n=>n.nodeType===Node.ELEMENT_NODE&&(n.matches?.(tracked)||n.querySelector?.(tracked))));
+  }
+  const observer=new MutationObserver(mutations=>{if(mutations.some(pageMutationRelevant))scheduleScan();});
+  const observerOptions={childList:true,subtree:true,characterData:true,attributes:true,attributeOldValue:true,attributeFilter:['class','style','hidden','aria-expanded','title','data-original-title','data-bs-original-title']};
+  observer.observe(document.body,observerOptions);
+  window.addEventListener('resize',scheduleScan);
+  document.addEventListener('change',scheduleScan);
+  window.addEventListener('pagehide',()=>{
+    // A BFCache restore resumes this same JavaScript state. Discard transient
+    // scores now, restore the native nodes, and rebuild the lab on pageshow.
+    pageSuspended=true;observer.disconnect();clearTimeout(scanTimer);scanTimer=undefined;
+    panelReturnFocus=null;if(dialog.open)dialog.close();
+    closeGradeLab();clearAnnotations();restoreDetailsColors();clearCategorySpotlight();clearWeightMapPage();
+    nativePageState=null;nativeStatus=null;nativeBanner?.remove();nativeBanner=null;annotationSources.clear();
+    clearTimeout(saveTimer);if(savePending)persist();
   });
-  observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','aria-expanded']});
-  window.addEventListener('resize',()=>{clearTimeout(scanTimer);scanTimer=setTimeout(scan,160);});
-  document.addEventListener('change',()=>{clearTimeout(scanTimer);scanTimer=setTimeout(scan,160);});
-  window.addEventListener('pagehide',()=>{clearTimeout(saveTimer);if(savePending)persist();});
+  window.addEventListener('pageshow',()=>{
+    if(!pageSuspended)return;
+    pageSuspended=false;observer.observe(document.body,observerOptions);scan();
+  });
   try{GM_registerMenuCommand('Aeries Playground — open settings (S)',()=>openPanel('settings'));}catch{/* The S keyboard shortcut remains available. */}
   try{GM_registerMenuCommand('Aeries Playground — KBAR play/pause (P)',()=>kbar.toggle());}catch{/* The P shortcut remains available. */}
   scan();
