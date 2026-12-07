@@ -1,6 +1,6 @@
 # Aeries Playground
 
-> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [December 6 v3.1.4 prerelease schedule](docs/RELEASE-SCHEDULE.md#december-6-maintenance-prerelease)
+> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js)
 
 
 Make your Aeries dashboard easier to read, understand how assignments affect a grade, and try “what if?” scores in your browser. Aeries Playground is a userscript for the **MVLA Aeries student portal**, with an optional next-class panel for **Mountain View High School**.
@@ -22,6 +22,7 @@ Use a modern desktop browser with [Tampermonkey](https://www.tampermonkey.net/).
 | Download | What you are choosing |
 | --- | --- |
 | [Stable release](https://github.com/sodium-qed/aeries-playground/releases/latest) | **3.0.0** remains the verified stable Latest release. Open **Assets** and choose `aeries-playground.user.js`. |
+| [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js) | Maintenance update to the release workflow. Includes the Grade Lab percentage editor and personal assignment comments. |
 | [3.1.3 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.3/aeries-playground.user.js) | Edit an assignment’s displayed percentage in Grade Lab. Includes personal assignment comments. |
 | [3.1.2 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.2) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.2/aeries-playground.user.js) | Adds locally stored personal assignment comments. This prerelease is distributed as a release asset; the moving `main` source currently identifies itself as 3.1.1. |
 | [3.1.1 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.1) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.1/aeries-playground.user.js) | Configurable purple score-5 band for grades above the bonus cutoff. |
