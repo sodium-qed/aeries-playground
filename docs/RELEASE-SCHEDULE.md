@@ -2,7 +2,9 @@
 
 ## December 6 maintenance prerelease
 
-Publication of **v3.1.4** is scheduled to start on **Sunday, December 6, 2026, at 11:59 p.m. PST** (Monday, December 7 at 07:59 UTC). It carries the Grade Lab features from v3.1.3 and the release-workflow correction from [PR #6](https://github.com/sodium-qed/aeries-playground/pull/6). See the [release notes](RELEASE-3.1.4.md). The [v3.1.3 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) is available now.
+GitHub published the [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) on December 7, 2026 at 12:00 AM PST. It includes the Grade Lab features from v3.1.3 and the release-workflow correction from [PR #6](https://github.com/sodium-qed/aeries-playground/pull/6). [Download the userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js) or read the [release notes](RELEASE-3.1.4.md).
+
+The tag points to `2f88e476a44740602569c6d404d3b2ac62f3ab32`. The downloaded userscript matched the candidate byte for byte (394,602 bytes, SHA-256 `dec2eb79413a8024ca42f320c158141d626984025190a13e15cc958f61bc74dd`). GitHub continued to serve v3.0.0 as the stable Latest release. [Publication workflow](https://github.com/sodium-qed/aeries-playground/actions/runs/47776281159)
 
 ## November prereleases
 
