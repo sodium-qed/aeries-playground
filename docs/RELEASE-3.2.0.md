@@ -2,7 +2,7 @@
 
 The offline gradebook adds **Save all scores locally** to the student dashboard and Gradebook Details. The exporter reads the course options available to the signed-in student, records posted assignment scores and category totals, and encrypts them in a downloadable file. It reports unavailable courses before offering a partial export.
 
-The companion `aeries-offline-viewer.html` opens directly from disk, with a course dashboard, assignment tables, category totals and a lock control. Keep it together with a saved `.aeries` file before the portal closes. [Backup and viewing guide](OFFLINE-SCORES.md)
+The companion `aeries-offline-viewer.html` opens directly from disk. Its Aeries-style Student Dashboard, Gradebook and Gradebook Details include the same Playground GPA panel, grade bars, Grade Lab, category filters, weight map and settings controls. The saved grades stay intact while you try hypothetical changes in Card View or Table View. Locking closes the session. Keep the viewer and your encrypted `.aeries` file before the portal closes. [Backup and viewing guide](OFFLINE-SCORES.md)
 
 ## Distribution
 
