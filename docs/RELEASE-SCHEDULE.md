@@ -1,5 +1,9 @@
 # Scheduled prereleases
 
+## December 13 category totals prerelease
+
+**v3.1.5** is planned for **Sunday, December 13, 2026 at 11:59 p.m. PST** (Monday, December 14 at 07:59 UTC). This prerelease builds on v3.1.4 and adds [unlisted category points](CALCULATIONS.md#unlisted-category-points-in-the-v315-candidate) to Grade Lab. The stable channel continues to serve v3.0.0. [Prerelease notes](RELEASE-3.1.5.md)
+
 ## December 6 maintenance prerelease
 
 GitHub published the [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) on December 7, 2026 at 12:00 AM PST. It includes the Grade Lab features from v3.1.3 and the release-workflow correction from [PR #6](https://github.com/sodium-qed/aeries-playground/pull/6). [Download the userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js) or read the [release notes](RELEASE-3.1.4.md).

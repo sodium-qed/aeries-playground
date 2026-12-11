@@ -199,6 +199,8 @@ These tools read the recognized gradebook's native table/card rows and visible t
 
 Playground's own [category filter](#category-filter) only hides rows after they are read; it does not change the baseline. If the baseline cannot be reconstructed, use the [recovery steps](TROUBLESHOOTING.md#gradebook-totals-do-not-match) before interpreting estimates.
 
+In the **v3.1.5 candidate**, Grade Lab lists **Unlisted points** by category when the Aeries summary includes more points than the visible assignments. These read-only rows show the combined difference. Scores you try in the lab keep those points in the calculation. The weight map also includes their share. [See the 180/200 example](CALCULATIONS.md#unlisted-category-points-in-the-v315-candidate).
+
 | Tool | Question it answers | Inputs while grade testing is active |
 | --- | --- | --- |
 | Weight map | How much of the calculation does each assignment represent? | Posted rows and Aeries-read rules; optional ungraded preview |
