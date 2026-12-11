@@ -640,6 +640,10 @@
 (() => {
   'use strict';
   if (location.hostname !== 'mvla.aeries.net' || !location.pathname.startsWith('/student/')) return;
+  startPlayground();
+
+  // BEGIN shared gradebook runtime
+  function startPlayground(offline) {
   if (document.getElementById('ap-playground-host')) return;
   // See the security and privacy explanation above for data and network details.
 /* Pure calculations for a local, explicitly configured grade simulation.
@@ -1267,7 +1271,7 @@ const GradeDOM = (() => {
       const candidates = [...gradeElement.querySelectorAll(':scope > span')].filter(el => !el.closest(OWNED));
       const valueElement = candidates.find(el => parseGrade(cleanText(el)).value !== null) || null;
       const parsed = parseGrade(valueElement ? cleanText(valueElement) : '');
-      const link = titleElement.getAttribute('href') || '';
+      const link = (typeof offline === 'object' && titleElement.dataset.offlineBook) || titleElement.getAttribute('href') || '';
       const period = cleanText(element.querySelector(':scope > .Period'));
       return { element, titleElement, gradeElement, valueElement, title, key: courseKey(title, link, period),
         ...parsed, link, period, schedulePeriod: CourseSchedule.detect(element) };
@@ -1486,7 +1490,7 @@ const GradeDOM = (() => {
     const label=cleanText(menu.selectedOptions[0]);
     const title=label.replace(/^\d+\s*-\s*/, '').replace(/-\s*(?:Fall|Spring|Summer|Year|Semester|Quarter)\b.*$/i,'').trim();
     return {title,gradebook:parts[0],term:parts[1],school:parts[3],period:label.match(/^\d+/)?.[0]||'',
-      link:`Widgets/ClassSummary/RedirectToGradebook?GradebookNumber=${encodeURIComponent(parts[0])}&Term=${encodeURIComponent(parts[1])}&SC=${encodeURIComponent(parts[3])}`};
+      link:(typeof offline === 'object' && menu.selectedOptions[0]?.dataset?.offlineBook) || `Widgets/ClassSummary/RedirectToGradebook?GradebookNumber=${encodeURIComponent(parts[0])}&Term=${encodeURIComponent(parts[1])}&SC=${encodeURIComponent(parts[3])}`};
   }
   function isFourPointCourse(title) {
     return /^surv(?:ey)?\s+comp(?:osition)?[\s/]+lit/i.test(cleanText(title));
@@ -1878,6 +1882,11 @@ const GradeDOM = (() => {
   })();
 
   const AP_KEY = 'aeries-playground-v1';
+  function displayPreferences(settings = {}) {
+    const keys = ['nicknames','bars','impacts','categorySpotlight','weightMap','weightMapUngraded','dashboardColors','numericGrades','overallGrade',
+      'precise','detailsColors','cutoffs','averageCutoffs','colors','bonusColor','bonusPercentCutoff','bonusAverageCutoff'];
+    return Object.fromEntries(keys.filter(key => Object.hasOwn(settings,key)).map(key => [key,settings[key]]));
+  }
   const clone = x => JSON.parse(JSON.stringify(x));
   const defaults = {
     enabled: true, nicknames: true, bars: true, impacts: true,
@@ -1957,7 +1966,7 @@ const GradeDOM = (() => {
     }
   }
   try {
-    const v = GM_getValue(AP_KEY, null);
+    const v = typeof offline === 'object' ? {version:1, settings:displayPreferences(offline.settings), profiles:{}, defaultsRevision:2, blankIconsRevision:1} : GM_getValue(AP_KEY, null);
     if (supportedSettings(v)) {
       db = clone(v);const savedSettings=db.settings;
       db.settings = {...clone(defaults), ...Object.fromEntries(Object.keys(defaults).filter(key=>Object.hasOwn(savedSettings,key)).map(key=>[key,savedSettings[key]]))};
@@ -2109,13 +2118,25 @@ const GradeDOM = (() => {
   function field(label,input) { const l=el('label',null,{class:'ap-field'}); l.append(el('span',label),input); return l; }
   function input(value,type='text') { const n=el('input',null,{type}); n.value=String(value ?? ''); return n; }
   function note(text,cls='ap-muted') { return el('p',text,{class:cls}); }
-  function courseDefaults(title) {
+  function courseDefaults(title, key) {
     const avg = GradeDOM.isFourPointCourse(title);
     const icon = '';
-    return {title,nickname:'',icon,schedulePeriod:'',minimum:avg?1:50,maximum:avg?4:100,scale:avg?'average':'percent',customCutoffs:null,overallIncluded:true,gpaWeighted:false};
+    const course = {title,nickname:'',icon,schedulePeriod:'',minimum:avg?1:50,maximum:avg?4:100,scale:avg?'average':'percent',customCutoffs:null,overallIncluded:true,gpaWeighted:false};
+    if(typeof offline === 'object' && key){
+      const saved=offline.courseAppearance(key);
+      if(saved && typeof saved==='object'){
+        for(const field of ['nickname','icon'])if(typeof saved[field]==='string')course[field]=saved[field].slice(0,120);
+        for(const field of ['overallIncluded','gpaWeighted'])if(typeof saved[field]==='boolean')course[field]=saved[field];
+        if(validCutoffs(saved.customCutoffs))course.customCutoffs=saved.customCutoffs;
+        if(['percent','average'].includes(saved.scale) && Number.isFinite(saved.minimum) && Number.isFinite(saved.maximum) && saved.minimum<saved.maximum){
+          course.scale=saved.scale;course.minimum=saved.minimum;course.maximum=saved.maximum;
+        }
+      }
+    }
+    return course;
   }
   function courseFor(card) {
-    const p=profile(); if (!Object.hasOwn(p.courses,card.key)) { p.courses[card.key]=courseDefaults(card.title); queueSave(); }
+    const p=profile(); if (!Object.hasOwn(p.courses,card.key)) { p.courses[card.key]=courseDefaults(card.title,card.key); queueSave(); }
     const c=p.courses[card.key];
     if (c.title !== card.title) {c.title=card.title;queueSave();}
     if (card.unit==='average' && c.scale!=='average') {c.scale='average';c.minimum=1;c.maximum=4;queueSave();}
@@ -3633,7 +3654,7 @@ const GradeDOM = (() => {
       actions.append(el('strong','Grade testing lab'),toggle,add,reset);
       toolbar.append(actions,el('p',freshNotice?'Gradebook changed. Hypothetical changes were reset.':'Edit scores in the gradebook or add an assignment to try a hypothetical grade.',{class:'ap-lab-help'}),
         el('p','',{id:'ap-lab-result','aria-live':'polite','aria-atomic':'true'}),
-        el('p','Hypothetical scores reset when you exit, reload, or change gradebooks. Course grading settings and replacement rules save automatically in userscript-manager storage. Nothing is submitted to Aeries.'),
+        el('p',typeof offline === 'object' ? 'Hypothetical scores reset when you exit grade testing or change gradebooks. All viewer settings and edits clear when you lock the backup.' : 'Hypothetical scores reset when you exit, reload, or change gradebooks. Course grading settings and replacement rules save automatically in userscript-manager storage. Nothing is submitted to Aeries.'),
         el('p','Edit the percentage already shown on an assignment, or use Score or Complete. A percentage uses the assignment’s Score total. Blank means ungraded. Turn on Range to enter lower and upper bounds in points, percentages, or # correct where available. Raw scores convert to points rounded down to 2 decimals. For unequal question values, use raw marks.'));
       const precisionNote=note('Some posted scores are rounded. Grade and impact estimates use displayed points; required-score results use the conservative lower bound allowed by those displays.');
       precisionNote.classList.add('ap-lab-precision-note');precisionNote.hidden=!gradeLab.rounding;toolbar.append(precisionNote);
@@ -4848,7 +4869,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
     if(current){
       const p=profile();
       const key=nativeCourseKey(current);
-      if(!p.courses[key]){p.courses[key]=courseDefaults(current.title);queueSave();}
+      if(!p.courses[key]){p.courses[key]=courseDefaults(current.title,key);queueSave();}
       if(!selectedCourse || detectedCourseKey!==key)selectedCourse=key;
       detectedCourseKey=key;
     }else detectedCourseKey='';
@@ -5465,7 +5486,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
     if (!db.settings.enabled || dialog.open) return;
     event.preventDefault(); kbar.toggle();
   }
-  document.addEventListener('keydown', kbarShortcut);
+  if (typeof offline !== 'object') document.addEventListener('keydown', kbarShortcut);
   window.addEventListener('pagehide', kbar.destroy);
 
   function renderTab(name){
@@ -5518,8 +5539,11 @@ window.addEventListener('pagehide',abortScheduleRequests);
   }
   function renderSettings(){
     content.append(el('h2','Make it yours'));
+    const inViewer = typeof offline === 'object';
+    if(inViewer) content.append(note('These settings apply to this unlocked backup and clear when you lock it.'));
     const draft=clone(db.settings),toggles={},grid=el('div',null,{class:'ap-grid'}),box=el('div',null,{class:'ap-box'});
     for(const [key,label] of Object.entries({enabled:'Enable Playground',dashboardColors:'Dashboard grade colors',numericGrades:'Show 5/4/3/2/1 on dashboard',overallGrade:'Overall grade / GPA above classes',trendPredictions:'Show regression predictions',nextClass:'What class is next (MVHS)',nicknames:'Course nicknames & icons',bars:'Grade progress bars',detailsColors:'Grade colors on details page',impacts:'Assignment impact labels on the page',precise:'Ridiculously precise mode',categorySpotlight:'Category filter on gradebook pages',weightMap:'Assignment weight map'})){
+      if(inViewer && ['nextClass','trendPredictions'].includes(key))continue;
       const n=input('', 'checkbox');n.checked=draft[key];toggles[key]=n;n.addEventListener('change',()=>setToggle(key,n.checked));const l=el('label',null,{class:'ap-toggle'});l.append(n,el('span',label));box.append(l);
       if(key==='nextClass'){
         const explanation=note('Off by default. Turning this on allows public schedule and clock requests to mvhs.io’s Firebase service and bell.plus. No grades or course data are sent; these services can see your IP address. Turning it off requests cancellation and ignores late responses in this tab. Reload other Aeries tabs promptly; they keep old settings and can continue requests or save the old opt-in again.');
@@ -5544,10 +5568,10 @@ window.addEventListener('pagehide',abortScheduleRequests);
     musicBox.append(musicSource);
     const musicLinks=note('');
     musicLinks.append(el('a','YouTube terms',{href:'https://www.youtube.com/t/terms',target:'_blank',rel:'noopener noreferrer'}),document.createTextNode(' · '),el('a','Google privacy policy',{href:'https://policies.google.com/privacy',target:'_blank',rel:'noopener noreferrer'}));
-    musicBox.append(musicLinks);box.append(musicBox);
+    musicBox.append(musicLinks);if(!inViewer)box.append(musicBox);
     const scopeBox=el('div',null,{class:'ap-box'});scopeBox.append(el('h3','Separate course settings'));
     const scopeInput=input(draft.profile),yearInput=input(draft.year);scopeInput.maxLength=60;yearInput.maxLength=4;scopeBox.append(field('Settings profile',scopeInput),field('School-year starting year',yearInput),note('When changing students, close other Aeries tabs first, pause Playground here, and reopen Settings to check for storage errors. Switch the Aeries account, then save profile/year here while paused and re-enable. Active Playground discovers the current page into the selected profile. Labels are manual and case-sensitive; score matching does not select them.'));
-    grid.append(box,scopeBox);content.append(grid);
+    grid.append(box);if(!inViewer)grid.append(scopeBox);content.append(grid);
     const colorBox=el('div',null,{class:'ap-box'});colorBox.append(el('h3','Grade colors & thresholds'),note('The 5 bonus band applies strictly above its global threshold; exactly 100% or 4 uses ordinary bands with the defaults. The remaining 4/3/2/1 cutoffs allow course-specific overrides. Colors also apply to bars, grade details, and graded map entries. Letter-based GPA is unchanged. Choose Save settings to apply this form.'));
     const bonusRow=el('div',null,{class:'ap-row'}),bonusColor=input(bonusBandColor(),'color'),bonusPercent=input(bonusCutoff('percent'),'number'),bonusAverage=input(bonusCutoff('average'),'number');
     bonusColor.setAttribute('aria-label','Band 5 color');bonusColor.id='ap-bonus-color';bonusPercent.id='ap-bonus-percent-cutoff';bonusAverage.id='ap-bonus-average-cutoff';
@@ -5566,6 +5590,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
 
       const ok=persist();restoreTitles();scan();message.className=ok?'ap-muted':'ap-error';message.textContent=ok?'Saved.':storageError;
     },'ap-primary'),message);
+    if(inViewer)return;
     const local=el('div',null,{class:'ap-box'});local.append(el('h3','Saved settings'),note('Your userscript manager stores preferences, discovered course names/keys, customizations, grading rules and drafts, replacement assignment references, and any personal comments you save. Posted grades, hypothetical scores, and ranges are not saved. Review manager sync/backups if you want configuration kept on one device.'),note('Clear saved settings removes profiles, course customizations, grading rules, and personal comments, then pauses Playground. Reload other Aeries tabs afterward. This does not remove copies held in manager sync or backups.'));
     const clearMessage=note('','ap-saving');local.append(button('Clear saved settings and pause',()=>{
       if(!window.confirm('Clear all Aeries Playground settings, profiles, course customizations, grading rules, and personal comments? Playground will be paused.'))return;
@@ -5617,12 +5642,17 @@ window.addEventListener('pagehide',abortScheduleRequests);
   });
   try{GM_registerMenuCommand('Aeries Playground — open settings (S)',()=>openPanel('settings'));}catch{/* The S keyboard shortcut remains available. */}
   try{GM_registerMenuCommand('Aeries Playground — KBAR play/pause (P)',()=>kbar.toggle());}catch{/* The P shortcut remains available. */}
-  const offlineScores = createOfflineScores();
+  const offlineScores = offline ? {refresh(){},close(){}} : createOfflineScores({
+    GradeDOM, dashboardOriginalMark, nativeCourseKey, profile, displayPreferences, settings:()=>db.settings, el, field, button
+  });
   window.addEventListener('pagehide', offlineScores.close);
   scan();
+  return {scan,openPanel};
+  }
+  // END shared gradebook runtime
 
   // Archive the ordinary gradebook response before Playground annotates the page.
-  function createOfflineScores() {
+  function createOfflineScores({GradeDOM, dashboardOriginalMark, nativeCourseKey, profile, displayPreferences, settings, el, field, button}) {
     const base = location.origin + '/student/';
     const switchPath = '/student/widgets/classsummary/redirecttogradebook';
     const detailsPath = /^\/student\/gradebookdetails(?:\.aspx)?\/?$/i;
@@ -5686,7 +5716,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
         const number = url.searchParams.get('GradebookNumber'), term = url.searchParams.get('Term'), school = url.searchParams.get('SC');
         if (!/^\d+$/.test(number || '') || !term || !/^\d+$/.test(school || '')) continue;
         const card = grades.get(anchor);
-        books.push({number, term, school, title: anchor.dataset.apOriginalTitle || cleanText(anchor), cds: url.searchParams.get('CDS'),
+        books.push({number, term, school, title: anchor.dataset.apOriginalTitle || cleanText(anchor), cds: url.searchParams.get('CDS'), cardKey: card?.key,
           dashboardGrade: card?.raw || '', dashboardMark: card ? dashboardOriginalMark(card) : ''});
       }
       return books;
@@ -5699,6 +5729,52 @@ window.addEventListener('pagehide',abortScheduleRequests);
       url.searchParams.set('SC', book.school);
       if (book.cds) url.searchParams.set('CDS', book.cds);
       return url;
+    }
+
+    function bookAppearance(book) {
+      const courses = profile().courses;
+      const key = nativeCourseKey({title:book.title, link:switchURL(book).href, gradebook:book.number, term:book.term, school:book.school});
+      const saved = courses[key] || courses[book.cardKey];
+      if (!saved) return undefined;
+      const keys = ['nickname','icon','customCutoffs','scale','minimum','maximum','overallIncluded','gpaWeighted'];
+      return Object.fromEntries(keys.filter(name => Object.hasOwn(saved,name)).map(name => [name,saved[name]]));
+    }
+
+    function portalPalette() {
+      const entries = [
+        ['top', '#AeriesFullPageTop', 'backgroundColor'], ['topText', '#AeriesFullPageStudentName', 'color'],
+        ['rail', '#AeriesFullPageNav', 'backgroundColor'], ['railText', '.AeriesFullPageParentNavMainLink a', 'color'],
+        ['page', '#AeriesFullPageContent', 'backgroundColor'], ['heading', '.CatHeader', 'backgroundColor'],
+        ['headingText', '.CatHeader .widget-title', 'color'], ['surface', '.classesSection > .Card', 'backgroundColor']
+      ];
+      const palette = {};
+      for (const [key,selector,property] of entries) {
+        const node = document.querySelector(selector);
+        const color = node && getComputedStyle(node)[property];
+        if (color && /^rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\)$/.test(color)) palette[key] = color;
+      }
+      const metrics = [
+        ['railWidth','#AeriesFullPageNav','width',130,330], ['topHeight','#AeriesFullPageTop','height',36,88],
+        ['baseSize','body','fontSize',11,20], ['titleSize','.classesSection > .Card > .TextHeading','fontSize',12,32],
+        ['cardRadius','.classesSection > .Card','borderTopLeftRadius',0,20], ['cardPadX','.classesSection > .Card','paddingLeft',0,32],
+        ['cardPadY','.classesSection > .Card','paddingTop',0,32]
+      ];
+      for (const [key,selector,property,min,max] of metrics) {
+        const node = document.querySelector(selector);
+        if (!node || !node.getClientRects().length) continue;
+        const css = getComputedStyle(node)[property], value = parseFloat(css);
+        if (css.endsWith('px') && value >= min && value <= max) palette[key] = value;
+      }
+      const font = getComputedStyle(document.body).fontFamily;
+      palette.font = font?.match(/\b(?:Segoe UI|Open Sans|Roboto|Arial|Helvetica|Tahoma|Verdana|Inter)\b/i)?.[0];
+      const section = [...document.querySelectorAll('.classesSection')].find(node => node.getClientRects().length);
+      const cards = [...(section?.querySelectorAll(':scope > .Card') || [])].filter(node => node.getClientRects().length);
+      if (cards.length > 1 && window.innerWidth > 760) {
+        const top = cards[0].getBoundingClientRect().top;
+        const count = cards.filter(node => Math.abs(node.getBoundingClientRect().top - top) < 3).length;
+        if (count >= 1 && count <= 4) palette.cardColumns = count;
+      }
+      return palette;
     }
 
     async function readPage(url, expected, signal) {
@@ -5751,7 +5827,8 @@ window.addEventListener('pagehide',abortScheduleRequests);
           grade: read('tdPCT'), mark: read('tdMK') || read('tdMark')};
       }).filter(row => row.name);
       return {title: selected.title, term: book.term, dashboardGrade: book.dashboardGrade || '',
-        dashboardMark: book.dashboardMark || '', assignments, totals};
+        dashboardMark: book.dashboardMark || '', appearance: bookAppearance(book),
+        legend: cleanText(root.querySelector('[id$="_lblMinMaxLegend"]')), assignments, totals};
     }
 
     async function collect(signal, status) {
@@ -5803,7 +5880,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
         } catch (error) {
           if (error instanceof SessionChanged || signal.aborted) throw error;
           unavailable.push({title: book.title, term: book.term,
-            dashboardGrade: book.dashboardGrade || '', dashboardMark: book.dashboardMark || ''});
+            dashboardGrade: book.dashboardGrade || '', dashboardMark: book.dashboardMark || '', appearance: bookAppearance(book)});
         }
       }
       // Aeries can remember the last gradebook visited by the session.
@@ -5817,7 +5894,8 @@ window.addEventListener('pagehide',abortScheduleRequests);
       if (!courses.length && !unavailable.some(book => book.dashboardGrade || book.dashboardMark)) {
         throw new Error(seedFailure?.message || 'No complete gradebooks could be saved. Check the connection and turn off “Show only missing assignments” in Aeries.');
       }
-      return {version: 1, saved: new Date().toISOString(), courses, unavailable};
+      return {version: 1, saved: new Date().toISOString(), courses, unavailable, selectedTerm: original?.term || '',
+        appearance: displayPreferences(settings()), palette: portalPalette()};
     }
 
     async function encrypt(snapshot, password) {
@@ -5852,7 +5930,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
     }
 
     function open() {
-      if (dialog || !db.settings.enabled) return;
+      if (dialog || !settings().enabled) return;
       dialog = el('dialog', null, {'data-ap-owned': 'backup', 'aria-labelledby': 'ap-backup-title'});
       dialog.style.cssText = 'width:min(28rem,90vw);padding:1.5rem;border:1px solid #b7c7dc;border-radius:10px;color:#182f4a;background:white';
       const style = el('style', '[data-ap-owned="backup"] fieldset{border:0;padding:0;margin:0}[data-ap-owned="backup"] label{display:block;margin:12px 0}[data-ap-owned="backup"] input{display:block;width:100%;box-sizing:border-box;padding:6px}[data-ap-owned="backup"] a{display:block;margin:10px 0}');
@@ -5912,7 +5990,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
     }
 
     function refresh() {
-      const host = db.settings.enabled && document.querySelector('select[id$="_dlGN"],.classSummaryContainer,#classSummaryContainer,.classesSection,.GradebookDetailsTable');
+      const host = settings().enabled && document.querySelector('select[id$="_dlGN"],.classSummaryContainer,#classSummaryContainer,.classesSection,.GradebookDetailsTable');
       if (!host) { entry?.remove(); entry = null; if (dialog) close(); return; }
       if (entry?.isConnected) return;
       entry = button('Save all scores locally', open);

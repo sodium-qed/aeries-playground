@@ -3,10 +3,11 @@ import { createHash, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { buildViewer } from '../scripts/build-offline-viewer.mjs';
 
 const exporter = readFileSync(new URL('../aeries-playground.user.js', import.meta.url), 'utf8');
 const viewer = readFileSync(new URL('../aeries-offline-viewer.html', import.meta.url), 'utf8');
-const inline = viewer.match(/<script>([\s\S]*?)<\/script>/)[1];
+const inline = viewer.match(/<script id="opener">([\s\S]*?)<\/script>/)[1];
 const context = {crypto: webcrypto, TextEncoder, TextDecoder, Blob, Uint8Array, maxBytes: 24 * 1024 * 1024};
 const encrypt = runInNewContext('(' + exporter.match(/    (async function encrypt\([\s\S]*?)\n    function close\(/)[1].trim() + ')', context);
 const decrypt = runInNewContext(inline.slice(inline.indexOf('  const assignmentColumns'), inline.indexOf('  function lock(')) + '\ndecrypt', context);
@@ -39,10 +40,15 @@ test('viewer rejects unsupported or malformed authenticated snapshots before dis
   }
 });
 
-test('offline viewer permits its single embedded script by hash and denies network connections', () => {
-  const digest = createHash('sha256').update(inline).digest('base64');
-  assert.ok(viewer.includes("script-src 'sha256-" + digest + "';"));
-  for (const rule of ["default-src 'none'", "connect-src 'none'", "form-action 'none'"]) assert.ok(viewer.includes(rule));
-  assert.equal([...viewer.matchAll(/<script\b/gi)].length, 1);
-  assert.doesNotMatch(viewer, /<script[^>]+src=|<link\b|<iframe\b/i);
+test('the viewer contains the current Playground runtime and restricts execution to its two packaged scripts', async () => {
+  assert.equal(viewer, await buildViewer());
+  const blocks = [...viewer.matchAll(/<script id="(?:opener|portal-script)">([\s\S]*?)<\/script>/g)];
+  assert.equal(blocks.length, 2);
+  const policy = viewer.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  const hashes = blocks.map(([,code]) => "'sha256-" + createHash('sha256').update(code).digest('base64') + "'").sort();
+  assert.deepEqual(policy.match(/script-src ([^;]+)/)[1].split(' ').sort(), hashes);
+  for (const rule of ["default-src 'none'", "connect-src 'none'", "frame-src about:", "form-action 'none'"]) assert.ok(policy.includes(rule));
+  assert.ok(inline.includes("setAttribute('sandbox', 'allow-scripts')"));
+  assert.doesNotMatch(viewer, /function createOfflineScores\(|template\.innerHTML = await response\.text/);
+  assert.doesNotMatch(viewer, /<script[^>]+src=|<link\b/i);
 });
