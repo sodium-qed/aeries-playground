@@ -10,6 +10,8 @@ The Developer and public editions are unified in the published **3.1.0 prereleas
 
 ## Use Playground
 
+See [Save scores for offline viewing](OFFLINE-SCORES.md) for the v3.2.0 encrypted backup and standalone viewer.
+
 | Task | Guide |
 | --- | --- |
 | Install, update, pause, or remove the script | [README](../README.md#install) — download choices, setup, first use, and recovery controls. |
