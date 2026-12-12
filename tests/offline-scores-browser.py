@@ -3,10 +3,11 @@
 Run with Python Playwright and its Chromium, or set PLAYWRIGHT_CHROMIUM_EXECUTABLE.
 """
 import html
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -51,6 +52,69 @@ def details(index, person, filtered=False, shared_route=False):
             '<img src="https://assets.example.invalid/private.png"><script>window.inertSentinel = true</script></body></html>')
 
 
+def dashboard():
+    # The Classes widget is filled after the initial page arrives.
+    links = ['ChangeStudent.aspx?SC=99&SN=90002&ReturnPage=' +
+             quote(f'Widgets/ClassSummary/RedirectToGradebook?GradebookNumber={num}&amp;Term={term}&amp;SC=99', safe='')
+             for num, term in BOOKS]
+    labels = [{'STUSC': '99', 'STUSN': '90002', 'Section': 'Classes', 'Title': 'Empty Studio',
+               'Details': '90001^^^B11^A^97.2%^Example, E', 'PageURL': links[2]},
+              {'Section': 'Contacts', 'Title': 'PRIVATE CONTACT', 'Details': 'PRIVATE PHONE'}]
+    cards = []
+    for index, course, mark, pct in [(2, 'Studio Arts', 'A', '97.2%'), (0, 'Example Algebra', 'A+', '98.9%')]:
+        website = '<div class="VisitWebsite">Website: <a href="https://example.invalid">Visit Website</a></div>' if not index else ''
+        cards.append('<div class="Card"><div class="RightSide ac"><span class="TextSubHeading">Grade</span>'
+                     f'<div class="Grade">{mark}<span>({pct})</span></div></div>'
+                     f'<a class="TextHeading" href="{html.escape(links[index])}">{course}</a>Example, E'
+                     '<span class="TextSubSection">B11</span><div class="footer TextSubSection">'
+                     '<div class="RightSide">- - - - -</div>Missing Assignments 0</div>' + website +
+                     '<div class="ClassLastUpdated">Oct 30</div></div>')
+    cards.append(cards[1].replace('SN=90002', 'SN=90099').replace('Example Algebra','Different student'))
+    return ("""<!doctype html><html><head><style>
+    #AeriesFullPageTop{height:72px;background:#fefefe}
+    #AeriesFullPageNav{width:202px;background:#213c5d}
+    body{margin:0}#AeriesFullPageContent{padding-left:29px}
+    .grid{display:flex;gap:23px;align-items:start}#iParentCalendar{width:180px}
+    .classesSection{display:flex;flex-wrap:wrap}
+    .Card{color:#526888;font-size:15px;line-height:21px;box-sizing:border-box;background:#fbfcfd;border:1px solid #bcc8da;
+      width:370px;margin:20px;border-radius:6px;padding:10px}
+    .TextHeading{font-size:18px;line-height:24px}
+    .TextSubSection,.TextSubHeading{color:#96a0af}
+    .Grade{font-size:25px;line-height:23px}.Grade span{font-size:12px;line-height:17px}
+    </style></head><body>""" + identity() + """
+    <div id="AeriesFullPageTop"><a id="AeriesTextLogo"><div class="icon-aeries">
+    <img width="35" height="35" src="images/icon-brandmark.svg"></div></a>
+    <div id="StudentNameDropDown"><div class="StudentProfileImage"><img width="40" height="40" src="StuPic.ashx?ID=90001"></div>
+    <div class="StudentName">Example Student</div><label class="SchoolName">Sample School - Grade 9</label></div></div>
+    <div id="AeriesFullPageNav"><a href="GradebookDetails.aspx">Gradebook Details</a></div>
+    <div id="AeriesFullPageContent"><span id="main_lblWelcome">Welcome to the Aeries Portal for Example</span>
+    <div class="WidgetsHolder"><div class="grid"><section id="iClasses"><div class="item-content" style="width:900px">
+    <div id="divClass"><div class="CatHeader widget-head"><div class="widget-title">Classes</div></div>
+    <div class="classesSection"></div></div></div></section>
+    <section id="iParentCalendar"><div class="widget-title">Calendar</div></section></div></div></div>
+    <script>var RecentData = """ + json.dumps(labels) + """;</script></body></html>""", ''.join(cards))
+
+
+def native_details():
+    page = details(0, '90001')
+    header = ['#', 'Description', 'Category', 'Score', '#&nbsp;Correct', '%', 'Comment',
+              'Date Completed', 'Due Date', 'Grading Complete', 'Documents']
+    return (page[:page.index('<thead>')] + '<thead><tr>' + ''.join(f'<th>{h}</th>' for h in header) +
+            """</tr></thead><tbody><tr class="CardView"><td colspan="11">
+            <div id="row1_scoreData"><div class="ScoreCard">18 / 20</div></div></td></tr>
+            <tr class="assignment-info"><td>1<div class="assignment-details"><div class="assignment-details-inner">
+            <span class="details-title">Date Assigned:</span> 11/27/2026 &nbsp;
+            <span class="details-title">Due Time:</span> 4:05 PM<div>PRIVATE DESCRIPTION</div></div></div></td>
+            <td>Linear equations</td><td><i title="Summative"></i>Practice</td>
+            <td id="row1_tdScore"><table><tr><td>18</td><td>&nbsp;/&nbsp;</td><td>20</td></tr></table></td>
+            <td id="row1_tdCorrect">9 / 10</td><td id="row1_tdPerc">90%</td><td>PRIVATE COMMENT</td>
+            <td>11/30/2026</td><td>12/01/2026</td><td>Yes</td><td>PRIVATE DOCUMENT</td></tr>
+            <tr class="assignment-info"><td>2</td><td>Graph practice</td><td>Practice</td>
+            <td id="row2_tdScore" class="missing-score"> / 5</td><td id="row2_tdCorrect"></td><td id="row2_tdPerc"></td>
+            <td></td><td></td><td>12/02/2026</td><td>No</td><td></td></tr>
+            </tbody></table><span id="example_lblTeacherName">Example, Erin</span>""" + page[page.index('<table><tr id="a_DataSummary'):])
+
+
 def test_browser():
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),
@@ -62,10 +126,16 @@ def test_browser():
         homepage = ('<!doctype html><html><body>' + identity() + '<form><section class="classSummaryContainer">'
                     '<div class="classesSection"></div></section><a href="GradebookDetails.aspx">Gradebook Details</a>'
                     '<div>Recent assignment only · NEVER EXPORT RECENT FEED</div></form></body></html>')
+        native_home, cards = dashboard()
         def route(request_route):
             request = request_route.request
             url = urlparse(request.url)
             requests.append((request.method, url.path, request.post_data))
+            if request.url == ORIGIN + '/student/Dashboard.aspx':
+                return request_route.fulfill(content_type='text/html', body=native_home)
+            if url.path.endswith(('icon-brandmark.svg', 'StuPic.ashx')):
+                return request_route.fulfill(content_type='image/svg+xml',
+                    body='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#335c88"/></svg>')
             if request.url == HOME:
                 return request_route.fulfill(content_type='text/html', body=homepage)
             if url.netloc != 'mvla.aeries.net':
@@ -86,6 +156,8 @@ def test_browser():
             if url.path.endswith('/Login'):
                 return request_route.fulfill(content_type='text/html', body='<p>Login</p>')
             assert url.path.endswith(('GradebookDetails.aspx', 'RedirectToGradebook'))
+            if not index and state['mode'] == 'native':
+                return request_route.fulfill(content_type='text/html', body=native_details())
             person = '99999' if index == 1 and state['mode'] == 'different-student' else '90001'
             return request_route.fulfill(content_type='text/html', body=details(index, person, state['mode'] == 'filtered',
                                                                                 state['mode'] == 'shared-route'))
@@ -97,11 +169,15 @@ def test_browser():
         entry = page.get_by_role('button', name='Save all scores locally')
         expect(entry).to_have_count(1)
         assert len(requests) == 1
-        def prepare(mode):
+        def prepare(mode, profile=False, delayed=False):
             state['mode'] = mode
             entry.click()
             page.get_by_label('Backup password', exact=True).fill(PASSWORD)
             page.get_by_label('Confirm backup password').fill(PASSWORD)
+            if profile:
+                page.get_by_label('Include my student name', exact=False).check()
+            if delayed:
+                page.evaluate('cards => setTimeout(() => document.querySelector(".classesSection").innerHTML = cards, 175)', cards)
             page.get_by_role('button', name='Prepare encrypted backup').click()
         def save(name, partial=False):
             link = page.get_by_role('link', name='Download partial encrypted backup' if partial else 'Download encrypted backup')
@@ -160,6 +236,22 @@ def test_browser():
         page.locator('#r1_tdScore').evaluate("cell => cell.textContent = '99999 hypothetical'")
         prepare('full')
         backups['from-details'] = save('from-details')
+        page.goto(ORIGIN + '/student/Dashboard.aspx')
+        page.evaluate('window.GM_getValue = (k,f) => f; window.GM_setValue = () => {}; window.GM_registerMenuCommand = () => {}')
+        page.add_script_tag(path=str(ROOT / 'aeries-playground.user.js'))
+        prepare('native', delayed=True)
+        backups['native'] = save('native')
+        page.evaluate('''() => {
+          const extra = document.createElement('div');
+          extra.className='Card';
+          extra.innerHTML = '<div class="RightSide"><div class="Grade"></div></div>' +
+            '<a class="TextHeading" href="GradebookDetails.aspx">Advisory</a>Example, A<span class="TextSubSection">113</span>';
+          document.querySelector('.classesSection .Card').after(extra);
+        }''')
+        prepare('native', profile=True)
+        backups['portrait'] = save('portrait')
+        assert not [r for r in requests if 'ChangeStudent' in r[1] or r[0] != 'GET' or r[2]]
+        assert not errors, errors
         portal.close()
 
         offline = browser.new_context(offline=True, viewport={'width': 900, 'height': 760})
@@ -183,7 +275,7 @@ def test_browser():
         unlock(full)
         app = viewer.frame_locator('#session')
         expect(app.get_by_role('heading', name='Student Dashboard')).to_be_visible(timeout=10000)
-        expect(app.get_by_role('heading', name='Class Summary')).to_be_visible()
+        expect(app.get_by_role('heading', name='Classes')).to_be_visible()
         expect(app.locator('.course')).to_have_count(2)
         expect(app.locator('#ap-overall-card')).to_be_visible()
         app.get_by_label('Term', exact=True).select_option('')
@@ -193,6 +285,7 @@ def test_browser():
         expect(app.get_by_role('checkbox', name='Grade progress bars')).to_be_checked()
         expect(app.get_by_role('button', name='Play KBAR (P)')).to_have_count(0)
         app.get_by_role('button', name='Close Playground').click()
+        app.get_by_role('button', name='Grades', exact=True).click()
         app.get_by_role('button', name='Gradebook', exact=True).click()
         app.get_by_label('Gradebook view').select_option('table')
         expect(app.get_by_role('columnheader', name='Current Mark')).to_be_visible()
@@ -223,7 +316,7 @@ def test_browser():
         viewer.set_viewport_size({'width': 375, 'height': 720})
         app.get_by_role('button', name='Toggle navigation').click()
         app.get_by_role('button', name='Dashboard', exact=True).click()
-        expect(app.get_by_role('heading', name='Class Summary')).to_be_visible()
+        expect(app.get_by_role('heading', name='Classes')).to_be_visible()
         assert app.locator('body').evaluate('b => b.scrollWidth <= innerWidth + 1')
         app.get_by_role('button', name='Lock gradebook').click()
         expect(viewer.locator('#session')).to_have_count(0)
@@ -239,6 +332,60 @@ def test_browser():
         expect(app.locator('#assignments')).to_contain_text('0 / 10')
         expect(app.locator('#assignments')).not_to_contain_text('99999 hypothetical')
         app.get_by_role('button', name='Lock gradebook').click()
+        viewer.set_viewport_size({'width': 1400, 'height': 950})
+        unlock(backups['native'])
+        expect(app.locator('#courses .Card')).to_have_count(2)
+        expect(app.locator('#courses .TextHeading').first).to_have_text('Studio Arts')
+        expect(app.locator('#courses .Grade').first).to_contain_text('(97.2%)')
+        expect(app.locator('#courses .footer .count').first).to_have_text('0')
+        expect(app.locator('#courses .room').first).to_have_text('B11')
+        expect(app.locator('#courses .ClassLastUpdated').first).to_have_text('Oct 30')
+        expect(app.locator('#AeriesTextLogo img')).to_be_visible()
+        expect(app.locator('.StudentProfileImage img')).to_have_count(0)
+        expect(app.locator('.StudentName')).not_to_contain_text('Example Student')
+        expect(app.locator('#iParentCalendar')).to_be_visible()
+        assert app.locator('#iParentCalendar').evaluate('el=>el.getBoundingClientRect().left - document.getElementById("iClasses").getBoundingClientRect().right') == 23
+        app.get_by_role('button', name='Expand or collapse Classes').click()
+        expect(app.locator('#courses')).to_be_hidden()
+        app.get_by_role('button', name='Expand or collapse Classes').click()
+        rects = app.locator('#courses .Card').evaluate_all('cards => cards.map(c => c.getBoundingClientRect().toJSON())')
+        assert rects[0]['width'] == 370 and rects[1]['x'] - rects[0]['right'] == 40, rects
+        assert app.locator('#AeriesFullPageNav').evaluate('el=>el.offsetWidth') == 202
+        assert app.locator('#ap-overall-card').evaluate('el=>el.getBoundingClientRect().bottom <= document.getElementById("iClasses").getBoundingClientRect().top')
+        assert app.locator('#courses').evaluate('async el=>{await document.fonts.ready;return [...document.fonts].filter(f=>f.family.includes("Nunito Sans") && f.status==="loaded").length>=2}')
+        expect(app.get_by_label('Term', exact=True)).to_have_value('@current')
+        app.get_by_label('Term', exact=True).select_option('S')
+        expect(app.locator('#courses .Card')).to_have_count(1)
+        app.get_by_label('Term', exact=True).select_option('@current')
+        expect(app.locator('#courses .Card')).to_have_count(2)
+        app.get_by_role('searchbox').fill('Linear equations')
+        app.locator('#SearchResults button').first.click()
+        expect(app.locator('.CardView .ScoreCard').first).to_have_text('18 / 20')
+        expect(app.locator('.CardView').first).to_contain_text('9 / 10')
+        expect(app.locator('.CardView').first).to_contain_text('11/27/2026')
+        expect(app.locator('.CardView').first).to_contain_text('4:05 PM')
+        expect(app.locator('.Filters')).to_contain_text('Example, Erin')
+        for text in ['PRIVATE', 'Different student', '90001']:
+            expect(app.locator('body')).not_to_contain_text(text)
+        app.get_by_label('Assignment view').select_option('table')
+        expect(app.locator('tr.assignment-info').first.locator('td').nth(7)).to_have_text('11/30/2026')
+        expect(app.locator('tr.assignment-info').first.locator('td').nth(4)).to_have_text('9 / 10')
+        app.get_by_role('button', name='Assignment details 1').click()
+        expect(app.locator('.assignment-details').first).to_be_visible()
+        app.get_by_label('Show only missing assignments').check()
+        expect(app.locator('tr.assignment-info')).to_have_count(1)
+        expect(app.locator('tr.assignment-info')).to_contain_text('Graph practice')
+        app.get_by_role('button', name='Lock gradebook').click()
+        unlock(backups['portrait'])
+        expect(app.locator('.StudentProfileImage img')).to_be_visible()
+        expect(app.locator('#courses .Card')).to_have_count(3)
+        expect(app.locator('#courses .TextHeading').nth(1)).to_have_text('Advisory')
+        assert app.locator('#courses .TextHeading').nth(1).get_attribute('href') is None
+        expect(app.locator('#courses .TextHeading').nth(2)).to_have_text('Example Algebra')
+        expect(app.locator('.StudentName')).to_have_text('Example Student')
+        expect(app.locator('#page-title')).to_have_text('Welcome to the Aeries Portal for Example')
+        assert app.locator('img').evaluate_all('els=>els.every(e=>e.src.startsWith("data:image/png;base64,") && e.naturalWidth>0)')
+        app.get_by_role('button', name='Lock gradebook').click()
         unlock(backups['unavailable'])
         expect(app.locator('#missing')).to_contain_text(TITLES[1], timeout=10000)
         assert viewer.evaluate('localStorage.length') == 0
@@ -249,7 +396,7 @@ def test_browser():
         expect(viewer.locator('#session')).to_have_count(0)
         assert not external and not errors, (external, errors)
         browser.close()
-        print('Passed signed-in export, encrypted file, partial and rejected exports, offline viewing, locking and mobile checks.')
+        print('Passed simulated portal export, encrypted file, partial and rejected exports, offline viewing, locking and mobile checks.')
 
 
 if __name__ == '__main__':

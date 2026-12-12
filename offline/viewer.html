@@ -2,17 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src about:; script-src 'sha256-%%OPEN_HASH%%' 'sha256-%%PORTAL_HASH%%'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; frame-src about:; script-src 'sha256-%%OPEN_HASH%%' 'sha256-%%PORTAL_HASH%%'; style-src 'unsafe-inline'; img-src data:; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Offline Gradebook · Aeries Playground</title>
 <style>
-:root{color-scheme:light;font:15px/1.5 "Segoe UI",Arial,sans-serif;color:#253644;background:#f4f6f7}*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
-header{display:flex;align-items:center;gap:14px;background:white;border-bottom:3px solid #3094a3;padding:12px clamp(16px,4vw,50px);color:#213f56}
+:root{color-scheme:light;font:15px/1.5 "Segoe UI",Arial,sans-serif;color:#253644;background:#eef0f4}*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:14px;background:white;border-bottom:3px solid #336ec7;padding:12px clamp(16px,4vw,50px);color:#213f56}
 header b{font-size:23px;letter-spacing:-1px}header span{border-left:1px solid #bdcbd3;padding-left:14px}
 main{max-width:450px;margin:clamp(32px,10vh,100px) auto;padding:0 16px}
-section{border:1px solid #cbd5db;border-top:4px solid #277687;padding:clamp(18px,4vw,28px);background:white;border-radius:4px}
+section{border:1px solid #cbd5db;border-top:4px solid #356ec6;padding:clamp(18px,4vw,28px);background:white;border-radius:4px}
 h1{font-size:25px;line-height:1.2;margin:0 0 9px}p{margin:0 0 16px;color:#486073}label{display:block;font-weight:600;margin:14px 0 4px}
-input,button{font:inherit}input{width:100%;padding:8px;border:1px solid #96a8b5;border-radius:3px}button{margin:20px 0 0;background:#176b7d;color:white;border:0;padding:8px 16px;border-radius:3px;font-weight:600;cursor:pointer}
+input,button{font:inherit}input{width:100%;padding:8px;border:1px solid #96a8b5;border-radius:3px}button{margin:20px 0 0;background:#2459a6;color:white;border:0;padding:8px 16px;border-radius:3px;font-weight:600;cursor:pointer}
 :focus-visible{outline:3px solid #b77612;outline-offset:2px}#feedback{margin:12px 0 0;color:#794019}#feedback:empty{display:none}
 #session{display:block;position:fixed;inset:0;border:0;width:100%;height:100%;background:white}
 </style>
@@ -20,7 +20,7 @@ input,button{font:inherit}input{width:100%;padding:8px;border:1px solid #96a8b5;
 <body>
 <div id="gate"><header><b>Aeries Playground</b><span>Offline viewer</span></header><main>
 <section aria-labelledby="gate-title"><h1 id="gate-title">Open a saved gradebook</h1>
-<p>Choose a score backup and enter its backup password to open your local student dashboard.</p>
+<p>Choose a .aeries file and enter the password used to save it. The file opens on this device.</p>
 <form id="open-form" autocomplete="off"><label for="archive">Encrypted score file</label><input type="file" id="archive" accept=".aeries,application/octet-stream" required>
 <label for="password">Backup password</label><input type="password" id="password" autocomplete="off" required>
 <button id="unlock" type="submit">Open gradebook</button></form><p id="feedback" role="status" aria-live="polite"></p>
@@ -39,13 +39,45 @@ input,button{font:inherit}input{width:100%;padding:8px;border:1px solid #96a8b5;
     return Array.isArray(rows) && rows.every(row => row && columns.every(([key]) => typeof row[key] === 'string'));
   }
 
+  function validPicture(asset) {
+    if (asset === undefined) return true;
+    if (!asset || !Number.isInteger(asset.width) || asset.width < 1 || asset.width > 250 ||
+        !Number.isInteger(asset.height) || asset.height < 1 || asset.height > 96 ||
+        typeof asset.png !== 'string' || asset.png.length > 160000 ||
+        !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(asset.png)) return false;
+    // Check the PNG IHDR dimensions before handing bytes to the browser.
+    if (asset.png.length < 54) return false;
+    const header = atob(asset.png.slice(22,54));
+    const size = i => header.charCodeAt(i)*256 + header.charCodeAt(i+1);
+    return header.slice(12,16)==='IHDR' && !size(16) && !size(20) &&
+      size(18)===asset.width*2 && size(22)===asset.height*2;
+  }
+
   function validate(data) {
-    const course = c => c && typeof c.title === 'string' && typeof c.term === 'string' &&
+    const optionalText = (obj,keys) => keys.every(key => obj?.[key] === undefined || typeof obj[key]==='string');
+    const layout = data?.palette?.widgets;
+    const widgets = new Set(['iClasses','iClassesOld','iParentCalendar','iAttendance','iBackpack',
+      'iPortalResources','iQuickTestScores','iParentMessages','iReportCardHistory']);
+    const course = c => c && optionalText(c,['teacher','legend']) &&
+      (c.card === undefined || (c.card && typeof c.card==='object' &&
+        (c.card.order === undefined || Number.isInteger(c.card.order)))) &&
+      optionalText(c.card,['course','room','teacher','period','missing','updated']) &&
+      (c.order === undefined || Number.isInteger(c.order)) && typeof c.title === 'string' && typeof c.term === 'string' &&
       typeof c.dashboardMark === 'string' && typeof c.dashboardGrade === 'string';
     if (data?.version !== 1 || typeof data.saved !== 'string' || !Number.isFinite(Date.parse(data.saved)) ||
+        ![data.images?.mark,data.images?.wordmark,data.images?.bell,data.profile?.photo].every(validPicture) ||
+        !optionalText(data.profile,['name','school','welcome']) ||
+        (layout !== undefined && (!Array.isArray(layout) || layout.length>9 ||
+          !layout.every(w=>w && widgets.has(w.id) && typeof w.collapsed==='boolean') ||
+          new Set(layout.map(w=>w.id)).size !== layout.length ||
+          !layout.some(w=>w.id==='iClasses' || w.id==='iClassesOld'))) ||
+        (data.unlinked !== undefined && (!Array.isArray(data.unlinked) ||
+          !data.unlinked.every(c => course(c) && c.assignments===undefined && Number.isInteger(c.card?.order)))) ||
         !Array.isArray(data.courses) ||
-        !data.courses.every(c => course(c) && validRows(c.assignments, assignmentColumns) && validRows(c.totals, totalColumns)) ||
-        !Array.isArray(data.unavailable) || !data.unavailable.every(course) ||
+        !data.courses.every(c => course(c) && validRows(c.assignments, assignmentColumns) &&
+          c.assignments.every(row => optionalText(row,['kind','completed','dueTime','cardScore'])) &&
+          validRows(c.totals, totalColumns)) ||
+        !Array.isArray(data.unavailable) || !data.unavailable.every(c => course(c) && c.assignments===undefined) ||
         !data.courses.length && !data.unavailable.some(c => c.dashboardGrade || c.dashboardMark)) throw new Error('Invalid backup');
     return data;
   }

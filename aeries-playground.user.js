@@ -5700,26 +5700,105 @@ window.addEventListener('pagehide',abortScheduleRequests);
       } catch { return null; }
     }
 
-    function cardBooks() {
-      const books = [];
-      const grades = new Map(GradeDOM.readCards().map(card => [card.titleElement, card]));
-      for (const anchor of document.querySelectorAll('.classesSection > .Card > a.TextHeading[href]')) {
-        let url = safeURL(anchor.getAttribute('href'));
-        if (url && /^\/student\/redirect\/?$/i.test(url.pathname)) {
-          if (['SC','SN'].some(key => url.searchParams.has(key) &&
-            url.searchParams.get(key) !== document.getElementById('ctl00_' + key)?.value)) continue;
-          const path = url.searchParams.get('ReturnPage') || '';
-          if (!/^\/?(?:student\/)?Widgets\/ClassSummary\/RedirectToGradebook\?/i.test(path)) continue;
-          url = safeURL(path.replace(/^\/?(?:student\/)?/i, ''));
+    // The dashboard has direct links and two forms of wrapped links. Only
+    // reconstruct the ordinary gradebook route. Never follow a student switch.
+    function fromLink(raw) {
+      let url = safeURL(raw);
+      if (url && /^\/student\/(?:redirect|changestudent\.aspx)\/?$/i.test(url.pathname)) {
+        for (const field of ['SC','SN']) {
+          const values = url.searchParams.getAll(field);
+          if (values.length > 1 || (values.length && values[0] !== document.getElementById('ctl00_' + field)?.value)) return null;
+          if (/changestudent/i.test(url.pathname) && !values.length) return null;
         }
-        if (!url || url.pathname.toLowerCase() !== switchPath) continue;
-        const number = url.searchParams.get('GradebookNumber'), term = url.searchParams.get('Term'), school = url.searchParams.get('SC');
-        if (!/^\d+$/.test(number || '') || !term || !/^\d+$/.test(school || '')) continue;
-        const card = grades.get(anchor);
-        books.push({number, term, school, title: anchor.dataset.apOriginalTitle || cleanText(anchor), cds: url.searchParams.get('CDS'), cardKey: card?.key,
-          dashboardGrade: card?.raw || '', dashboardMark: card ? dashboardOriginalMark(card) : ''});
+        if (url.searchParams.getAll('ReturnPage').length !== 1) return null;
+        const path = url.searchParams.get('ReturnPage').replace(/&amp;/gi, '&');
+        if (!/^\/?(?:student\/)?Widgets\/ClassSummary\/RedirectToGradebook\?/i.test(path)) return null;
+        url = safeURL(path.replace(/^\/?(?:student\/)?/i, ''));
       }
-      return books;
+      if (!url || url.pathname.toLowerCase().replace(/\/$/,'') !== switchPath) return null;
+      const params = new URLSearchParams(url.search.slice(1).replace(/&amp;/gi, '&'));
+      if (['GradebookNumber','Term','SC'].some(key => params.getAll(key).length !== 1)) return null;
+      const number = params.get('GradebookNumber'), term = params.get('Term'), school = params.get('SC');
+      if (!/^\d+$/.test(number) || !term || !/^\d+$/.test(school)) return null;
+      const cds = params.get('CDS');
+      return {number, term, school, cds: /^\d+$/.test(cds || '') ? cds : null};
+    }
+
+    // Aeries also provides class labels on Gradebook Details, where the
+    // dashboard is absent. Only associate an exact class key with a book
+    // independently offered by a card or picker. No feed rows enter the file.
+    function classLabels() {
+      const labels = new Map(), duplicates = new Set();
+      const [sc,sn,pid] = ['SC','SN','PID'].map(k => document.getElementById('ctl00_' + k)?.value);
+      if (![sc,sn,pid].every(v => /^\d+$/.test(v || ''))) return labels;
+      for (const script of document.querySelectorAll('script:not([src])')) {
+        if (!/\bRecentData\s*=/.test(script.textContent)) continue;
+        for (const item of GradeDOM.parseRecentData(script.textContent) || []) {
+          if (item?.Section !== 'Classes' || item.STUSC !== sc || item.STUSN !== sn ||
+              typeof item.Details !== 'string' || typeof item.PageURL !== 'string') continue;
+          const parts = item.Details.split('^'), link = fromLink(item.PageURL);
+          if (!link || link.school !== sc || parts.length !== 7 || parts[0] !== pid) continue;
+          const key = courseKey(link);
+          if (labels.has(key)) duplicates.add(key);
+          const [, , ,room,mark,grade,teacher] = parts;
+          labels.set(key, {
+            course: typeof item.Title === 'string' ? cleanText(item.Title) : '',
+            room: cleanText(room), teacher: cleanText(teacher),
+            dashboardGrade: GradeDOM.parseGrade(grade).value !== null ? grade : '',
+            dashboardMark: /^(?:[A-F][+−–-]?|[PNSUI]|NC|CR|INC)$/i.test(mark) ? mark : ''
+          });
+        }
+      }
+      for (const key of duplicates) labels.delete(key);
+      return labels;
+    }
+
+    function cardBooks() {
+      const books = new Map(), unlinked = [];
+      for (const [order, card] of GradeDOM.readCards().entries()) {
+        const {element, titleElement, title, period} = card;
+        const href = titleElement.getAttribute('href'), link = fromLink(href);
+        // The portal renders some current classes without a gradebook number.
+        // Preserve their position without treating the generic link as a book.
+        if (!link) {
+          const direct = safeURL(href);
+          if (!direct || !detailsPath.test(direct.pathname) || direct.search || direct.hash || !title) continue;
+        }
+        const key = link && courseKey(link);
+        if (books.get(key)?.dashboardGrade) continue;
+        const room = titleElement.nextElementSibling;
+        const teacher = titleElement.nextSibling;
+        const footer = element.querySelector(':scope > .footer');
+        const missing = cleanText(footer).match(/Missing Assignments\s*:?\s*(\d+)\b/i);
+        // These five places have a fixed footprint in the class card. Never
+        // copy the attendance history, links, website codes or meeting data.
+        const slots = cleanText(footer?.querySelector('.RightSide')).replace(/\s+/g, '');
+        const summary = {title, dashboardGrade:card.raw || '', dashboardMark:dashboardOriginalMark(card), card: {
+            order:books.get(key)?.card.order ?? order, course:title,
+            period:/^\d{1,2}[a-z]?$/i.test(period) ? period : '',
+            showPeriod:element.classList.contains('CardWithPeriod') && !!element.querySelector('.Period')?.getClientRects().length,
+            teacher:teacher?.nodeType === 3 ? cleanText(teacher) : '',
+            room:room?.matches('.TextSubSection') ? cleanText(room) : '',
+            missing:missing?.[1] || '', slots:/^[-–—]{1,7}$/.test(slots) ? slots.length : 0,
+            website:!!element.querySelector(':scope > .VisitWebsite'),
+            meeting:!!element.querySelector(':scope > .JoinMeeting'),
+            updated:cleanText(element.querySelector(':scope > .ClassLastUpdated'))
+          }};
+        if (link) books.set(key, {...link, ...summary, cardKey:card.key});
+        else unlinked.push({...summary, term:''});
+      }
+      return {cards:[...books.values()], unlinked};
+    }
+
+    function courseFields(book) {
+      const label = book.ambiguous ? null : book.label;
+      const card = {...book.card};
+      if (!card.course) card.course = label?.course || '';
+      if (!card.teacher) card.teacher = label?.teacher || '';
+      if (!card.room) card.room = label?.room || '';
+      return {term:book.term, dashboardGrade:book.card ? book.dashboardGrade : label?.dashboardGrade || '',
+        dashboardMark:book.card ? book.dashboardMark : label?.dashboardMark || '', card,
+        order:book.order, appearance:bookAppearance(book)};
     }
 
     function switchURL(book) {
@@ -5740,24 +5819,99 @@ window.addEventListener('pagehide',abortScheduleRequests);
       return Object.fromEntries(keys.filter(name => Object.hasOwn(saved,name)).map(name => [name,saved[name]]));
     }
 
+    // Capture only already-loaded, known portal artwork. The canvas output is
+    // pixels only. Never save URLs, cookies, SVG source or a screenshot of the page.
+    function picture(selector, path) {
+      const img = document.querySelector(selector);
+      if (!img?.complete || !img.naturalWidth || !img.naturalHeight) return;
+      const url = safeURL(img.currentSrc || img.getAttribute('src'));
+      if (!url || !path.test(url.pathname)) return;
+      try {
+        const rect = img.getBoundingClientRect();
+        const width = Math.round(rect.width), height = Math.round(rect.height);
+        if (!width || width > 250 || !height || height > 96) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = width * 2; canvas.height = height * 2;
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const png = canvas.toDataURL('image/png');
+        if (png.length <= 160000 && png.startsWith('data:image/png;base64,')) return {png,width,height};
+      } catch { /* If the browser cannot rasterize the image, use the bundled icon. */ }
+    }
+
+    function portalImages() {
+      return {
+        mark:picture('#AeriesTextLogo .icon-aeries img', /^\/student\/images\/icon-brandmark\.(?:svg|png)$/i),
+        wordmark:picture('#AeriesTextLogoFull img', /^\/student\/images\/aeries-logo-a-student-portal\.(?:svg|png)$/i),
+        bell:picture('#AeriesAlert img', /^\/student\/images\/AeriesAssets\/notificationBell\.(?:svg|png)$/i)
+      };
+    }
+
+    function studentHeader() {
+      const read = selector => cleanText(document.querySelector(selector)).slice(0,160);
+      const src = document.querySelector('#StudentNameDropDown .StudentProfileImage img')?.currentSrc;
+      const pid = document.getElementById('ctl00_PID')?.value;
+      const matches = pid && safeURL(src)?.searchParams.get('ID') === pid;
+      return {
+        name:read('#StudentNameDropDown .StudentName'), school:read('#StudentNameDropDown .SchoolName'),
+        welcome:read('[id$="_lblWelcome"]'),
+        photo:matches ? picture('#StudentNameDropDown .StudentProfileImage img', /^\/student\/StuPic\.ashx$/i) : undefined
+      };
+    }
+
     function portalPalette() {
       const entries = [
+        ['studentColor','#StudentNameDropDown .StudentName','color'], ['schoolColor','#StudentNameDropDown .SchoolName','color'],
+        ['searchBg','#AeriesFullPageSearchInput','backgroundColor'], ['searchBorder','#AeriesFullPageSearchInput','borderLeftColor'],
+        ['searchText','#AeriesFullPageSearchInput','color'], ['filters','.Max1200 .Filters','backgroundColor'],
+        ['filtersText','.Max1200 .Filters','color'], ['tableHeader','.GradebookDetailsTable th','backgroundColor'],
+        ['columnText','.GradebookDetailsTable th','color'], ['tableText','.GradebookDetailsTable td','color'],
+        ['detailHeading','.Max1200 .CatHeader','backgroundColor'], ['subtitle','.CardView .Card .TextSubSection','color'],
+        ['detailText','.CardView .Card','color'],
         ['top', '#AeriesFullPageTop', 'backgroundColor'], ['topText', '#AeriesFullPageStudentName', 'color'],
         ['rail', '#AeriesFullPageNav', 'backgroundColor'], ['railText', '.AeriesFullPageParentNavMainLink a', 'color'],
-        ['page', '#AeriesFullPageContent', 'backgroundColor'], ['heading', '.CatHeader', 'backgroundColor'],
-        ['headingText', '.CatHeader .widget-title', 'color'], ['surface', '.classesSection > .Card', 'backgroundColor']
+        ['page', '#AeriesFullPageContent', 'backgroundColor'], ['heading', '#divClass .CatHeader', 'backgroundColor'],
+        ['headingText', '#divClass .widget-title', 'color'], ['surface', '.classesSection > .Card', 'backgroundColor'],
+        ['stripe', '#AeriesFullPageTopBar', 'backgroundColor'], ['panel', '#divClass', 'backgroundColor'],
+        ['rule', '.classesSection > .Card', 'borderTopColor'], ['subtle', '#divClass .TextSubSection', 'color'],
+        ['caption', '#divClass .TextSubHeading', 'color'], ['cardText', '#divClass .Card', 'color'],
+        ['navHeader', '#AeriesFullPageTopNavLeft', 'backgroundColor'], ['welcome', '[id$="_lblWelcome"]', 'color']
       ];
       const palette = {};
       for (const [key,selector,property] of entries) {
         const node = document.querySelector(selector);
-        const color = node && getComputedStyle(node)[property];
+        let color = node && getComputedStyle(node)[property];
+        if (key === 'page' && (!color || color === 'rgba(0, 0, 0, 0)')) {
+          for (const parent of [document.getElementById('AeriesFullPageBody'), document.body]) {
+            if (parent && getComputedStyle(parent).backgroundColor.startsWith('rgb(')) {
+              color = getComputedStyle(parent).backgroundColor; break;
+            }
+          }
+        }
         if (color && /^rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\)$/.test(color)) palette[key] = color;
       }
       const metrics = [
-        ['railWidth','#AeriesFullPageNav','width',130,330], ['topHeight','#AeriesFullPageTop','height',36,88],
+        ['studentSize','#StudentNameDropDown .StudentName','fontSize',11,24], ['schoolSize','#StudentNameDropDown .SchoolName','fontSize',10,20],
+        ['topBar','#AeriesFullPageTopBar','height',0,12], ['navStart','#AeriesFullPageNavItems','paddingTop',0,50],
+        ['headingHeight','#divClass .widget-head','height',24,78], ['headingPad','#divClass .widget-head','paddingLeft',0,38],
+        ['pageInset','#AeriesFullPageContent','paddingLeft',0,60], ['gradeLine','#divClass .Grade','lineHeight',14,40],
+        ['pctLine','#divClass .Grade span','lineHeight',10,26], ['titleGap','#divClass .TextHeading','marginBottom',0,20],
+        ['cardLabel','#divClass .TextSubHeading','fontSize',10,20], ['footerPad','#divClass .footer','paddingTop',0,22],
+        ['widgetTop','#divClass .classesSection','paddingTop',0,35], ['detailPad','.CardView .Card','paddingLeft',0,24],
+        ['columnSize','.GradebookDetailsTable th','fontSize',10,20], ['tableSize','.GradebookDetailsTable .assignment-info td','fontSize',10,20],
+        ['cellX','.assignment-info>td:nth-child(2)','paddingLeft',0,20], ['cellY','.assignment-info>td:nth-child(2)','paddingTop',0,20],
         ['baseSize','body','fontSize',11,20], ['titleSize','.classesSection > .Card > .TextHeading','fontSize',12,32],
         ['cardRadius','.classesSection > .Card','borderTopLeftRadius',0,20], ['cardPadX','.classesSection > .Card','paddingLeft',0,32],
-        ['cardPadY','.classesSection > .Card','paddingTop',0,32]
+        ['cardPadY','.classesSection > .Card','paddingTop',0,32],
+        ['cardBottom','.classesSection > .Card','paddingBottom',0,48],
+        ['cardMarginX','.classesSection > .Card','marginLeft',2,40],
+        ['cardMarginY','.classesSection > .Card','marginTop',2,40],
+        ['cardSize','.classesSection > .Card','fontSize',11,22],
+        ['gradeSize','#divClass .Grade','fontSize',15,42], ['pctSize','#divClass .Grade span','fontSize',9,22],
+        ['widgetSize','#divClass .widget-title','fontSize',14,28], ['navSize','#NavMainDashboard','fontSize',11,21],
+        ['navHeight','#NavMainDashboard','height',30,74], ['cardLine','#divClass .Card','lineHeight',15,34],
+        ['cardTitleLine','#divClass a.TextHeading','lineHeight',16,38],
+        ['detailSize','.GradebookDetailsTable .Card','fontSize',11,22],
+        ['detailTitle','.GradebookDetailsTable .Card .TextHeading','fontSize',13,26]
       ];
       for (const [key,selector,property,min,max] of metrics) {
         const node = document.querySelector(selector);
@@ -5765,15 +5919,58 @@ window.addEventListener('pagehide',abortScheduleRequests);
         const css = getComputedStyle(node)[property], value = parseFloat(css);
         if (css.endsWith('px') && value >= min && value <= max) palette[key] = value;
       }
-      const font = getComputedStyle(document.body).fontFamily;
-      palette.font = font?.match(/\b(?:Segoe UI|Open Sans|Roboto|Arial|Helvetica|Tahoma|Verdana|Inter)\b/i)?.[0];
+      const font = getComputedStyle(document.querySelector('.classesSection > .Card, .GradebookDetailsTable') || document.body).fontFamily;
+      palette.font = /Aeries[\s-]*Sans|Nunito/i.test(font) ? 'Nunito Sans' : font?.match(/\b(?:Nunito Sans|NunitoSans|Nunito|Segoe UI|Open Sans|Roboto|Arial|Helvetica|Tahoma|Verdana|Inter)\b/i)?.[0];
       const section = [...document.querySelectorAll('.classesSection')].find(node => node.getClientRects().length);
       const cards = [...(section?.querySelectorAll(':scope > .Card') || [])].filter(node => node.getClientRects().length);
+      if (window.innerWidth >= 768) {
+        for (const [key,selector,low,high] of [
+          ['searchWidth','#AeriesFullPageSearchInput',140,480], ['searchHeight','#AeriesFullPageSearchInput',24,60],
+          ['photoSize','#StudentNameDropDown .StudentProfileImage',24,72],
+          ['cardWidth','.classesSection > .Card',270,480], ['widgetWidth','#iClasses .item-content',800,920],
+          ['assignmentWidth','tr.CardView .Card',420,780], ['headerLeft','#AeriesFullPageTopNavLeft',120,350],
+          ['railWidth','#AeriesFullPageNav',130,330], ['topHeight','#AeriesFullPageTop',36,100]
+        ]) {
+          const width = document.querySelector(selector)?.getBoundingClientRect()[key.endsWith('Height') ? 'height' : 'width'];
+          if (width >= low && width <= high) palette[key] = width;
+        }
+      }
       if (cards.length > 1 && window.innerWidth > 760) {
         const top = cards[0].getBoundingClientRect().top;
         const count = cards.filter(node => Math.abs(node.getBoundingClientRect().top - top) < 3).length;
-        if (count >= 1 && count <= 4) palette.cardColumns = count;
+        if (count >= 1 && count <= 4) {
+          palette.cardColumns = count;
+          palette.viewportWidth = window.innerWidth;
+        }
       }
+      const surface = document.querySelector('#AeriesFullPageContent [data-scope="dashboard"]') ||
+        document.getElementById('AeriesFullPageContent');
+      const origin = surface?.getBoundingClientRect();
+      const widgets = ['iClasses','iClassesOld','iParentCalendar','iAttendance','iBackpack','iPortalResources',
+        'iQuickTestScores','iParentMessages','iReportCardHistory'].map(id => {
+          const panel = document.getElementById(id), rect = panel?.getBoundingClientRect();
+          if (!rect?.width || rect.height < 16 || !panel.querySelector('.widget-title') ||
+              getComputedStyle(panel).visibility !== 'visible') return null;
+          const content = panel.querySelector('.item-content')?.getBoundingClientRect();
+          const box = content?.width && content.height ? content : rect;
+          return {id, left:box.left, top:box.top, width:box.width, height:box.height,
+            collapsed:!!panel.querySelector('.widget-collapse.icon-collapsed')};
+        }).filter(Boolean).sort((a,b) => Math.abs(a.top-b.top) > 4 ? a.top-b.top : a.left-b.left);
+      if (widgets.some(w => ['iClasses','iClassesOld'].includes(w.id))) {
+        // Muuri positions dashboard widgets after the server HTML arrives.
+        // Save their boxes in dashboard coordinates, never their private content.
+        const y = Math.min(...widgets.map(w=>w.top));
+        palette.widgets = widgets.map(({id,collapsed,left,top,width,height}) => {
+          const widget = {id,collapsed};
+          if (origin?.width && window.innerWidth>=768) {
+            const x = left-origin.left-(surface.id==='AeriesFullPageContent' ? palette.pageInset || 0 : 0);
+            widget.box = [x,top-y,width,height].map(Math.round);
+          }
+          return widget;
+        });
+      }
+      const view = document.querySelector('.ddlTableCard')?.value;
+      if (/^(card|table)$/i.test(view || '')) palette.detailView = view.toLowerCase();
       return palette;
     }
 
@@ -5805,16 +6002,35 @@ window.addEventListener('pagehide',abortScheduleRequests);
       if (!info || info.headers.length < 4) throw new Error('The full assignment table was unavailable.');
       const column = pattern => info.headers.findIndex(h => pattern.test(h));
       const due = column(/^due(?: date)?$/i), assigned = column(/^(?:assigned|date assigned|assigned date)$/i);
-      const complete = column(/^complete$/i), graded = column(/^grading complete$/i);
+      const complete = column(/^(?:complete|#\s*correct|number correct|raw score)$/i);
+      const graded = column(/^grading complete$/i), completed = column(/^(?:date completed|completed date)$/i);
+      const correctColumn = complete >= 0 || !!info.element.querySelector('td[id$="_tdCorrect"]');
+      const percentColumn = column(/^(?:%|percent(?:age)?|grade|avg\.?)$/i) >= 0 || !!info.element.querySelector('td[id$="_tdPerc"]');
+      const cards = new Map([...info.element.querySelectorAll('tr.CardView [id$="_scoreData"]')].map(n => [n.id, n.closest('tr.CardView')]));
+      function detail(row, label, pattern) {
+        const field = [...row.querySelectorAll('.assignment-details-inner .details-title')].find(n => label.test(cleanText(n)));
+        const text = field?.nextSibling;
+        const value = text?.nodeType === 3 ? cleanText(text) : '';
+        return pattern.test(value) ? value : '';
+      }
       const assignments = Array.from(info.element.querySelectorAll('tr.assignment-info'), row => {
-        const cells = [...row.cells];
-        const score = row.querySelector('td[id$="_tdScore"]');
+        const cells = [...row.cells], score = row.querySelector('td[id$="_tdScore"]');
         if (cells.length < 4 || !score) throw new Error('An assignment row was incomplete.');
         const number = cells[0].cloneNode(true);
         number.querySelectorAll('.assignment-details,[data-ap-owned]').forEach(n => n.remove());
+        const card = cards.get(score.id.replace(/_tdScore$/, '_scoreData'));
+        const correct = row.querySelector('[id$="_tdCorrect"],[id$="_tdComplete"]') || cells[complete];
+        const raw = card?.querySelector('[id$="_completeData"] .FullWidth');
+        const categoryType = cells[2].querySelector('i[title]')?.title;
         return {number: cleanText(number), name: cleanText(cells[1]), category: cleanText(cells[2]),
-          assigned: cleanText(cells[assigned]), due: cleanText(cells[due]), score: cleanText(score),
-          grade: cleanText(row.querySelector('[id$="_tdPerc"]')), complete: cleanText(cells[complete]), graded: cleanText(cells[graded])};
+          kind: /^(?:summative|formative)$/i.test(categoryType || '') ? categoryType : '',
+          assigned: cleanText(cells[assigned]) || detail(row,/^Date Assigned:?$/i,/^\d{1,2}\/\d{1,2}\/\d{2,4}$/),
+          dueTime: detail(row,/^Due Time:?$/i,/^\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]m)?$/i),
+          completed: cleanText(cells[completed]), due: cleanText(cells[due]), score: cleanText(score),
+          cardScore: cleanText(card?.querySelector('.ScoreCard')) || undefined,
+          grade: cleanText(row.querySelector('[id$="_tdPerc"]')), complete: cleanText(correct) || cleanText(raw),
+          graded: cleanText(cells[graded]), missing: !!row.querySelector('.missing-score') || !!card?.querySelector('.missing-score') ||
+            row.classList.contains('missing-score') || /\bmissing\b/i.test(cleanText(score))};
       });
       // An unfamiliar row layout could otherwise look like an empty gradebook.
       if (!assignments.length && [...info.element.querySelectorAll('tbody tr')].some(row =>
@@ -5826,15 +6042,16 @@ window.addEventListener('pagehide',abortScheduleRequests);
         return {name: read('tdDESC'), weight: read('tdPctOfGrade'), earned: read('tdPTS'), possible: read('tdMX'),
           grade: read('tdPCT'), mark: read('tdMK') || read('tdMark')};
       }).filter(row => row.name);
-      return {title: selected.title, term: book.term, dashboardGrade: book.dashboardGrade || '',
-        dashboardMark: book.dashboardMark || '', appearance: bookAppearance(book),
+      return {title:selected.title, ...courseFields(book), correctColumn, percentColumn,
+        teacher:cleanText(root.querySelector('[id$="_lblTeacherName"]')),
         legend: cleanText(root.querySelector('[id$="_lblMinMaxLegend"]')), assignments, totals};
     }
 
-    async function collect(signal, status) {
+    async function collect(signal, status, includeHeader) {
       const expected = identity(document);
       checkSession(document, expected);
-      const cards = cardBooks();
+      let {cards,unlinked} = cardBooks();
+      const labels = classLabels();
       const menuSelector = 'select[id$="_dlGN"]';
       const liveMenu = document.querySelector(menuSelector);
       const menuBook = bookFromOption(liveMenu?.selectedOptions[0]);
@@ -5848,6 +6065,16 @@ window.addEventListener('pagehide',abortScheduleRequests);
         if (error instanceof SessionChanged || signal.aborted || (!cards.length && !liveMenu)) throw error;
         seedFailure = error;
       }
+      // The Classes widget is populated asynchronously, sometimes after the
+      // gradebook picker. Allow that request to finish without starting another.
+      if (!cards.length && document.getElementById('iClasses') && !liveMenu) {
+        for (let i = 0; i < 20 && !cards.length; i++) {
+          signal.throwIfAborted();
+          await new Promise(resolve => setTimeout(resolve, 100));
+          checkSession(document, expected);
+          ({cards,unlinked} = cardBooks());
+        }
+      }
       const roster = new Map();
       for (const book of cards) roster.set(courseKey(book), book);
       for (const menu of [liveMenu, seed?.querySelector(menuSelector)]) {
@@ -5857,7 +6084,8 @@ window.addEventListener('pagehide',abortScheduleRequests);
           const key = courseKey(book), prior = roster.get(key);
           if (prior?.optionValue && prior.optionValue !== book.optionValue) {
             // Two picker choices can share a navigation URL. Check the full returned option for each.
-            delete prior.dashboardGrade; delete prior.dashboardMark;
+            delete prior.dashboardGrade; delete prior.dashboardMark; delete prior.card;
+            prior.ambiguous = book.ambiguous = true;
             roster.set(key + ':' + book.optionValue, book);
           } else roster.set(key, {...prior, ...book});
         }
@@ -5867,7 +6095,10 @@ window.addEventListener('pagehide',abortScheduleRequests);
       const original = menuBook || seedBook;
       let switched = false, lastVerified;
       const courses = [], unavailable = [];
+      let order = 0;
       for (const book of roster.values()) {
+        book.label = labels.get(courseKey(book));
+        book.order = order++;
         signal.throwIfAborted();
         checkSession(document, expected);
         status('Reading ' + (courses.length + unavailable.length + 1) + ' of ' + roster.size + ' · ' + book.title);
@@ -5879,8 +6110,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
           lastVerified = book;
         } catch (error) {
           if (error instanceof SessionChanged || signal.aborted) throw error;
-          unavailable.push({title: book.title, term: book.term,
-            dashboardGrade: book.dashboardGrade || '', dashboardMark: book.dashboardMark || '', appearance: bookAppearance(book)});
+          unavailable.push({title:book.title, ...courseFields(book)});
         }
       }
       // Aeries can remember the last gradebook visited by the session.
@@ -5894,8 +6124,10 @@ window.addEventListener('pagehide',abortScheduleRequests);
       if (!courses.length && !unavailable.some(book => book.dashboardGrade || book.dashboardMark)) {
         throw new Error(seedFailure?.message || 'No complete gradebooks could be saved. Check the connection and turn off “Show only missing assignments” in Aeries.');
       }
-      return {version: 1, saved: new Date().toISOString(), courses, unavailable, selectedTerm: original?.term || '',
-        appearance: displayPreferences(settings()), palette: portalPalette()};
+      return {version: 1, saved: new Date().toISOString(), courses, unavailable, unlinked, selectedTerm: original?.term || '',
+        day: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0,10),
+        appearance: displayPreferences(settings()), palette: portalPalette(), images: portalImages(),
+        profile: includeHeader ? studentHeader() : undefined};
     }
 
     async function encrypt(snapshot, password) {
@@ -5933,7 +6165,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       if (dialog || !settings().enabled) return;
       dialog = el('dialog', null, {'data-ap-owned': 'backup', 'aria-labelledby': 'ap-backup-title'});
       dialog.style.cssText = 'width:min(28rem,90vw);padding:1.5rem;border:1px solid #b7c7dc;border-radius:10px;color:#182f4a;background:white';
-      const style = el('style', '[data-ap-owned="backup"] fieldset{border:0;padding:0;margin:0}[data-ap-owned="backup"] label{display:block;margin:12px 0}[data-ap-owned="backup"] input{display:block;width:100%;box-sizing:border-box;padding:6px}[data-ap-owned="backup"] a{display:block;margin:10px 0}');
+      const style = el('style', '[data-ap-owned="backup"] fieldset{border:0;padding:0;margin:0}[data-ap-owned="backup"] label{display:block;margin:12px 0}[data-ap-owned="backup"] input{display:block;width:100%;box-sizing:border-box;padding:6px}[data-ap-owned="backup"] input[type=checkbox]{width:auto;display:inline-block;margin-right:8px}[data-ap-owned="backup"] a{display:block;margin:10px 0}');
       const formId = 'ap-score-backup-form';
       const form = el('form', null, {id: formId, autocomplete: 'off'});
       const first = el('input', null, {type: 'password', form: formId, autocomplete: 'new-password', required: ''});
@@ -5942,10 +6174,16 @@ window.addEventListener('pagehide',abortScheduleRequests);
       const status = el('p', '', {role: 'status', 'aria-live': 'polite'});
       const cancel = button('Close', close);
       const fields = el('fieldset');
-      fields.append(field('Backup password', first), field('Confirm backup password', again), submit);
+      const includeHeader = el('input', null, {type: 'checkbox', form: formId});
+      const choice = el('label');
+      choice.append(includeHeader, document.createTextNode('Include my student name, school, grade and visible profile photo in the encrypted backup'));
+      fields.append(field('Backup password', first), field('Confirm backup password', again));
+      if (document.querySelector('#StudentNameDropDown .StudentName')) fields.append(choice);
+      fields.append(submit);
       form.append(fields);
       dialog.append(style, el('h2', 'Save all scores locally', {id: 'ap-backup-title'}),
         el('p', 'Choose a separate, long backup password. You will need it and the offline viewer to open this file. A forgotten password cannot be reset.'),
+        el('p', 'The file includes posted grades, classroom labels, teacher names, room numbers, portal artwork and display settings. It omits student IDs, login details, comments and website addresses.'),
         form, status, cancel);
       dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
       form.addEventListener('submit', async e => {
@@ -5959,7 +6197,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
         const run = new AbortController();
         controller = run;
         try {
-          const snapshot = await collect(run.signal, message => { status.textContent = message; });
+          const snapshot = await collect(run.signal, message => { status.textContent = message; }, includeHeader.checked);
           run.signal.throwIfAborted();
           status.textContent = 'Encrypting the backup…';
           const blob = await encrypt(snapshot, password);
@@ -5996,7 +6234,9 @@ window.addEventListener('pagehide',abortScheduleRequests);
       entry = button('Save all scores locally', open);
       entry.setAttribute('data-ap-owned', 'offline-entry');
       entry.style.cssText = 'display:block;margin:8px 0;padding:7px 12px;font:inherit;font-weight:600;color:#164268;background:#fff;border:1px solid #97adc5;border-radius:5px;cursor:pointer';
-      const target = host.closest('table') || host;
+      // The first widget can be hidden or absolutely positioned by Muuri.
+      // Keep the entry outside the tile so it survives widget refreshes.
+      const target = host.closest('.WidgetsHolder') || host.closest('table') || host;
       target.before(entry);
     }
 
