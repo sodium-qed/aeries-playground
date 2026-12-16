@@ -1,5 +1,14 @@
 # Scheduled prereleases
 
+## December 27 zero-point extra-credit prerelease
+
+| Publication | Pacific execution window | UTC execution window |
+| --- | --- | --- |
+| v3.2.1 documentation | Wednesday, December 23, 2026, 7–8 p.m. PST | December 24, 03:00–04:00 UTC |
+| v3.2.1 public GitHub prerelease | Sunday, December 27, 2026, 7–8 p.m. PST | December 28, 03:00–04:00 UTC |
+
+This follows the December 20 release. The separate ChatGPT tasks use flexible evening windows in **America/Los_Angeles**. The update fixes neutral 0/0 assignments and earned-only extra credit in Grade Lab, targets, ranges and the offline viewer. It preserves the stable Latest release. [v3.2.1 notes](RELEASE-3.2.1.md)
+
 ## December 20 offline gradebook prerelease
 
 | Publication | Pacific time | UTC |

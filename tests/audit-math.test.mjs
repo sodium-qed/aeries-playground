@@ -103,12 +103,79 @@ test('counted zeros, blank scores, and excluded invalid rows remain distinct', (
   near(math.calculate([base, assignment('b', 'bad', null, 'Work', { included: false })]).value, 80);
   assert.equal(math.calculate([assignment('blank', null, 10)]).value, null);
   for (const bad of [assignment('b', -1, 10), assignment('b', '', 10), assignment('b', Infinity, 10),
-    assignment('b', 1, 0), assignment('b', 1, NaN), assignment('b', 1, Infinity)]) {
+    assignment('b', 1, -1), assignment('b', 1, NaN), assignment('b', 1, Infinity)]) {
     assert.ok(math.calculate([base, bad]).error);
   }
   assert.ok(math.calculate([base, { ...base, included: false }]).error);
   assert.ok(math.calculate([null]).error);
   assert.ok(math.calculate('invalid').error);
+});
+
+test('zero-point rows are neutral at zero, ignored when blank, and add earned-only extra credit', () => {
+  const base = assignment('base', 8, 10);
+  for (const earned of [null, 0, 2, 5]) {
+    const result = math.calculate([base, assignment('bonus', earned, 0)]);
+    assert.equal(result.error, null);
+    near(result.value, (8 + (earned ?? 0)) / 10 * 100);
+    assert.equal(result.totalPossible, 10);
+  }
+  const neutral = math.calculate([assignment('zero', 0, 0)]);
+  assert.equal(neutral.error, null); assert.equal(neutral.value, null);
+  assert.deepEqual(plain(neutral.categories), []);
+  const onlyBonus = math.calculate([assignment('bonus', 3, 0)]);
+  assert.equal(onlyBonus.error, null); assert.equal(onlyBonus.value, null);
+  assert.equal(onlyBonus.totalEarned, 3);
+  near(math.calculate([base, assignment('bonus', 5, 0, 'Work', { included: false })]).value, 80);
+});
+
+test('weighted extra credit uses its category denominator and neutral rows do not activate weights', () => {
+  const rows = [assignment('work', 8, 10), assignment('test', 9, 10, 'Tests'),
+    assignment('bonus', 2, 0), assignment('neutral', 0, 0, 'Other')];
+  const rules = { mode: 'weighted', weights: { Work: 25, Tests: 75 } };
+  const result = math.calculate(rows, rules);
+  assert.equal(result.error, null); near(result.value, 92.5);
+  assert.equal(result.categories.length, 2);
+  const bonusOnlyCategory = [...rows, assignment('separate', 1, 0, 'Bonus')];
+  assert.match(math.calculate(bonusOnlyCategory, { ...rules, weights: { ...rules.weights, Bonus: 10 } }).error, /positive denominator/);
+  near(math.calculate(bonusOnlyCategory, { ...rules, weights: { ...rules.weights, Bonus: 0 } }).value, 92.5);
+});
+
+test('extra-credit points survive percentage limits, retain multipliers, and reconcile posted totals', () => {
+  const rows = [assignment('base', 12, 10), assignment('bonus', 2, 0, 'Work', { multiplier: 2 })];
+  const rules = { ...postedRules(14, 10, '140%'), scoreFloor: 50, scoreCeiling: 100 };
+  const result = math.calculate(rows, rules);
+  assert.equal(result.error, null); near(result.value, 140);
+  const model = math.fromAeries(rows, rules, { includeUnlisted: true });
+  assert.equal(model.error, null);
+  assert.equal(model.model.rules.categoryBalances, undefined, 'visible bonus points are not counted twice');
+  const zeroRow = assignment('zero', 0, 0, 'Other');
+  const weighted = { ...postedRules(8, 10, '80%'), mode: 'weighted', weights: { Work: 100, Other: 20 } };
+  weighted.categories.push({ name: 'Other', earned: 0, possible: 0 });
+  assert.equal(math.fromAeries([assignment('base', 8, 10), zeroRow], weighted).error, null);
+});
+
+test('targets, point ranges, impacts and weight-map entries support earned-only extra credit', () => {
+  const rows = [assignment('base', 80, 100), assignment('bonus', null, 0)];
+  const target = math.solveTarget(rows, {}, { assignmentId: 'bonus', target: 90, maximumEarned: 20, step: .5 });
+  assert.equal(target.status, 'solved'); assert.equal(target.earned, 10); near(target.value, 90);
+  const range = math.calculateRange(rows, {}, { assignmentId: 'bonus', lowEarned: 0, highEarned: 20 });
+  assert.equal(range.error, null); near(range.lowValue, 80); near(range.highValue, 100);
+  const scored = [rows[0], { ...rows[1], earned: 10 }];
+  near(math.impacts(scored)[1].delta, 10);
+  const map = buildWeightEntries(scored);
+  assert.equal(map.error, null);
+  const entry = map.entries.find(row => row.id === 'bonus');
+  assert.equal(entry.percent, null); assert.equal(entry.share, 0);
+  assert.equal(entry.weightUnavailable, 'Adds earned points only');
+  const withFinal = [...scored, assignment('final', null, 100)];
+  const final = math.solveTarget(withFinal, {}, { assignmentId: 'final', target: 90, maximumEarned: 100, step: 1 });
+  assert.equal(final.status, 'solved'); assert.equal(final.earned, 90);
+});
+
+test('zero-point replacement sources and targets report their missing percentage explicitly', () => {
+  const rows = [assignment('base', 80, 100), assignment('bonus', 5, 0)];
+  assert.match(math.calculate(rows, { replacements: [{ sourceId: 'bonus', targetId: 'base' }] }).error, /Replacement source.*positive possible points/);
+  assert.match(math.calculate(rows, { replacements: [{ sourceId: 'base', targetId: 'bonus' }] }).error, /Replacement target.*no replacement percentage/);
 });
 
 test('points and weighted math renormalize only scored categories and preserve zero-weight totals', () => {

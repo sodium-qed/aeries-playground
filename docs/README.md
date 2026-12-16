@@ -1,5 +1,7 @@
 # Documentation
 
+Prepared follow-up: [v3.2.1 zero-point extra-credit fix](RELEASE-3.2.1.md), with documentation on December 23 and code publication on December 27, 2026. See the [execution windows](RELEASE-SCHEDULE.md#december-27-zero-point-extra-credit-prerelease).
+
 > **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js)
 
 Start with the [project README](../README.md) to install Aeries Playground and try a gradebook. The guides here describe the **current source**; check [available downloads](FEATURES.md#available-release) if a control is missing from your installed copy.

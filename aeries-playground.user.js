@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aeries Playground
 // @namespace    local.aeries-playground
-// @version      3.2.0
+// @version      3.2.1
 // @description  Encrypted score backups for offline viewing, Aeries grade tools, a configurable purple bonus grade band, saved and temporary /4 assignment weights, native regression forecasts, validated fractional-score recovery and conservative rounding-aware targets, an assignment weight map with an optional ungraded-work preview, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, a next-class countdown that continues after school using mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
 // @match        https://mvla.aeries.net/student/*
 // @run-at       document-idle
@@ -19,6 +19,9 @@
 // ==/UserScript==
 
 /*
+ * 3.2.1 prerelease: Count zero-point extra credit as earned-only points.
+ * Neutral 0/0 rows no longer block grade testing, targets, or ranges.
+ *
  * 3.2.0 prerelease: Save posted scores to a password-encrypted file and
  * open it in the standalone offline gradebook. See docs/OFFLINE-SCORES.md.
  *
@@ -739,8 +742,8 @@ const GradeMath = (() => {
       if (included && (multiplier === null || multiplier <= 0)) {
         return emptyResult(`"${name}" needs a positive assignment weight. Use Count to exclude it.`);
       }
-      if (included && (possible === null || possible <= 0)) {
-        return emptyResult(`"${name}" needs positive possible points. Zero-point extra credit requires a separate grading policy.`);
+      if (included && (possible === null || possible < 0)) {
+        return emptyResult(`"${name}" needs nonnegative possible points. Use zero for earned-only extra credit.`);
       }
       if (included && assignment.earned !== null && (earned === null || earned < 0)) {
         return emptyResult(`"${name}" needs nonnegative earned points, or an ungraded (blank) score.`);
@@ -785,6 +788,9 @@ const GradeMath = (() => {
       if (source.possible === null || source.possible <= 0 || source.earned < 0) {
         return emptyResult(`Replacement source "${source.name}" needs nonnegative earned points and positive possible points.`);
       }
+      if (!(target.possible > 0)) {
+        return emptyResult(`Replacement target "${target.name}" needs positive possible points. Zero-point extra credit has no replacement percentage.`);
+      }
       const sourceFraction = source.earned / source.possible;
       const targetFraction = target.earned / target.possible;
       if (![sourceFraction, targetFraction, sourceFraction * 100, targetFraction * 100].every(Number.isFinite)) {
@@ -814,8 +820,9 @@ const GradeMath = (() => {
     for (const row of effective.values()) {
       if (!row.counted) continue;
       row.scoreBeforeLimits = row.earned;
-      if(scoreFloor!==null)row.earned=Math.max(row.earned,row.possible*scoreFloor/100);
-      if(scoreCeiling!==null)row.earned=Math.min(row.earned,row.possible*scoreCeiling/100);
+      // Percentage limits have no meaning for earned-only extra credit.
+      if(row.possible>0 && scoreFloor!==null)row.earned=Math.max(row.earned,row.possible*scoreFloor/100);
+      if(row.possible>0 && scoreCeiling!==null)row.earned=Math.min(row.earned,row.possible*scoreCeiling/100);
       const category = categoryMap.get(row.category) || {
         name: row.category, earned: 0, possible: 0, percent: null, weight: null
       };
@@ -823,12 +830,13 @@ const GradeMath = (() => {
       // Only the target assignment's contribution receives its multiplier.
       row.countedEarned = row.earned * row.multiplier;
       row.countedPossible = row.possible * row.multiplier;
-      if (!Number.isFinite(row.countedEarned) || !Number.isFinite(row.countedPossible) || row.countedPossible <= 0) {
+      if (!Number.isFinite(row.countedEarned) || !Number.isFinite(row.countedPossible) || (row.possible > 0 && row.countedPossible <= 0)) {
         return emptyResult('These assignment weights are too large or small to calculate reliably.');
       }
       category.earned += row.countedEarned;
       category.possible += row.countedPossible;
-      categoryMap.set(row.category, category);
+      // A neutral 0/0 row must not activate a weighted category.
+      if (category.earned > 0 || category.possible > 0) categoryMap.set(row.category, category);
       totalEarned += row.countedEarned;
       totalPossible += row.countedPossible;
       usedCount += 1;
@@ -849,7 +857,7 @@ const GradeMath = (() => {
       category.possible += balance.possible;
       totalEarned += balance.earned;
       totalPossible += balance.possible;
-      categoryMap.set(category.name, category);
+      if (category.earned > 0 || category.possible > 0) categoryMap.set(category.name, category);
     }
     if (![totalEarned, totalPossible].every(Number.isFinite)) {
       return emptyResult('These scores are too large to calculate reliably.');
@@ -865,7 +873,7 @@ const GradeMath = (() => {
           return emptyResult(`Set a nonnegative weight for active category "${category.name}".`);
         }
         if (category.percent === null && category.weight > 0) {
-          return emptyResult(`"${category.name}" has unlisted earned points but no possible points in this scenario.`);
+          return emptyResult(`"${category.name}" has earned points but no possible points in this scenario. A weighted category needs a positive denominator.`);
         }
         weightTotal += category.weight;
       }
@@ -924,7 +932,7 @@ const GradeMath = (() => {
     const selected = assignments.find(row => row && keyOf(row.id) === assignmentId);
     if (!selected) return fail('Choose an assignment that exists in this hypothetical scenario.');
     const possible = parseNumber(selected.possible);
-    if (possible === null || possible <= 0) return fail('The selected assignment needs positive possible points.');
+    if (possible === null || possible < 0) return fail('The selected assignment needs nonnegative possible points.');
     let quotient = maximumEarned / step;
     if (!Number.isFinite(quotient) || quotient > Number.MAX_SAFE_INTEGER) return fail('The score increment is too small for this maximum score.');
     const nearest = Math.round(quotient);
@@ -988,7 +996,7 @@ const GradeMath = (() => {
         return fail(`\"${name}\" needs nonnegative lower and upper bounds, with lower no greater than upper.`);
       }
       const possible = parseNumber(selected.possible);
-      if (possible === null || possible <= 0) return fail(`\"${name}\" needs positive possible points.`);
+      if (possible === null || possible < 0) return fail(`\"${name}\" needs nonnegative possible points.`);
       const range = { assignmentId, lowEarned, highEarned };
       ranges.push(range);
       selectedRanges.set(assignmentId, range);
@@ -3457,9 +3465,9 @@ const GradeDOM = (() => {
       // Use the same scenario rows as the calculation, including counted ranges
       // on assignments whose single-score draft is still blank.
       const rows=context.active?labModel().assignments:context.parsed.assignments;
-      for(const balance of context.categoryBalances ?? posted.categoryBalances ?? [])if(balance.possible>0)active.add(balance.name);
+      for(const balance of context.categoryBalances ?? posted.categoryBalances ?? [])if(balance.possible>0 || balance.earned>0)active.add(balance.name);
       for(const assignment of rows || [])if(assignment.included !== false && Number.isFinite(assignment.earned) &&
-        Number.isFinite(assignment.possible) && assignment.possible > 0)active.add(normalizedCategory(assignment.category));
+        Number.isFinite(assignment.possible) && (assignment.possible > 0 || assignment.possible === 0 && assignment.earned > 0))active.add(normalizedCategory(assignment.category));
       return active;
     }
     function saveProfile(manual = false) {
@@ -3744,13 +3752,15 @@ const GradeDOM = (() => {
       return {basis,text,number,earned,display,error:converted?.error||''};
     };
     const low=endpoint('low'),high=endpoint('high');
-    const invalidPossible=!(possible>0),needsRaw=mode==='raw'||low.basis==='raw'||high.basis==='raw',invalidRawPossible=needsRaw&&!(rawPossible>0);
+    const needsRaw=mode==='raw'||low.basis==='raw'||high.basis==='raw';
+    const needsRatio=needsRaw||mode==='percentage'||low.basis==='percentage'||high.basis==='percentage';
+    const invalidPossible=possible===null||possible<0||needsRatio&&possible===0,invalidRawPossible=needsRaw&&!(rawPossible>0);
     // Two raw bounds are ordered before truncation. Mixed units compare actual
     // point scores, so a raw endpoint and its converted point value can be equal.
     const inverted=low.number!==null&&high.number!==null&&(low.basis===high.basis?low.number>high.number:low.earned>high.earned);
     const invalidLow=low.number===null||low.number<0||inverted||(low.basis==='percentage'&&!invalidPossible&&low.earned===null);
     const invalidHigh=high.number===null||high.number<0||inverted||(high.basis==='percentage'&&!invalidPossible&&high.earned===null);
-    const error=invalidPossible?'Enter a positive Score total.':invalidRawPossible?'Enter a positive number of questions or raw marks.':invalidLow||invalidHigh?'Enter nonnegative lower and upper bounds, with lower no greater than upper.':low.error||high.error;
+    const error=invalidPossible?(possible===0?'For a zero-point assignment, enter bounds in Points.':'Enter a nonnegative Score total.'):invalidRawPossible?'Enter a positive number of questions or raw marks.':invalidLow||invalidHigh?'Enter nonnegative lower and upper bounds, with lower no greater than upper.':low.error||high.error;
     return {mode,low,high,possible,rawPossible,needsRaw,invalidPossible,invalidRawPossible,invalidLow,invalidHigh,error};
   }
   function labRangeScenario(model,rules){
@@ -3790,6 +3800,7 @@ const GradeDOM = (() => {
       const bounds=gradeLab.ranges.get(id);enabled.checked=Boolean(bounds);panel.hidden=!bounds;
       if(!bounds)return;
       const state=labRangeState(bounds,draft);mode.value=state.mode;
+      for(const option of mode.children)option.disabled=state.possible===0&&option.value!=='points';
       if(low.value!==state.low.display)low.value=state.low.display;if(high.value!==state.high.display)high.value=state.high.display;
       if(rawPossible.value!==String(bounds.rawPossible??''))rawPossible.value=String(bounds.rawPossible??'');
       rawTotalLabel.hidden=average||!state.needsRaw;
@@ -3806,16 +3817,16 @@ const GradeDOM = (() => {
     enabled.addEventListener('change',()=>{
       if(enabled.checked){
         const draft=labAssignmentDraft(id),state=labScoreState(draft),score=state.error?null:state.earned;
-        const entryMode=draft.scoreMode==='percentage'?'percentage':!average&&state.rawPossible>0?'raw':'points';
+        const entryMode=state.possible===0?'points':draft.scoreMode==='percentage'?'percentage':!average&&state.rawPossible>0?'raw':'points';
         const basis=score===null||entryMode==='percentage'?entryMode:entryMode==='raw'&&draft.scoreMode==='raw'&&!draft.rawDerived?'raw':'points';
         const value=score===null?'0':basis==='percentage'?draft.percentage:basis==='raw'?String(draft.rawEarned):String(score);
         const total=basis==='percentage'?100:basis==='raw'?state.rawPossible:state.possible;
-        gradeLab.ranges.set(id,{mode:entryMode,lowMode:basis,highMode:basis,low:value,high:score===null?(total>0?String(total):''):value,rawPossible:draft.rawPossible||''});
+        gradeLab.ranges.set(id,{mode:entryMode,lowMode:basis,highMode:basis,low:value,high:score===null?(total!==null&&total>=0?String(total):''):value,rawPossible:draft.rawPossible||''});
       }else gradeLab.ranges.delete(id);
       onChange();
     });
     mode.addEventListener('change',()=>{
-      const bounds=gradeLab.ranges.get(id);if(!bounds||!['points','raw','percentage'].includes(mode.value)||average&&mode.value==='raw')return;
+      const bounds=gradeLab.ranges.get(id);if(!bounds||!['points','raw','percentage'].includes(mode.value)||average&&mode.value==='raw'||GradeMath.parseNumber(labAssignmentDraft(id)?.possible)===0&&mode.value!=='points')return;
       // Unit switches only change the display. Each endpoint retains its entered
       // units and precision until that particular endpoint is edited again.
       gradeLab.ranges.set(id,{...bounds,mode:mode.value});onChange();
@@ -3836,9 +3847,10 @@ const GradeDOM = (() => {
     scoreControls.sync=draft=>{
       syncScore(draft);range.sync(draft);
       const active=range.enabled.checked;
-      if(active && draft.included)scoreControls.possible.setAttribute('aria-invalid',String(!(GradeMath.parseNumber(draft.possible)>0)));
+      const possible=GradeMath.parseNumber(draft.possible);
+      if(active && draft.included)scoreControls.possible.setAttribute('aria-invalid',String(possible===null||possible<0));
       for(const node of [scoreControls.earned,scoreControls.rawEarned,scoreControls.rawPossible,scoreControls.percentage]){
-        node.disabled=active;
+        node.disabled=active||possible===0&&node!==scoreControls.earned;
         if(active)node.setAttribute('aria-invalid','false');
       }
     };
@@ -3852,7 +3864,7 @@ const GradeDOM = (() => {
     // Posted point overrides remain authoritative; their raw equivalent is an estimate.
     const matches=a.earned===null||(converted&&!converted.error&&Math.abs(converted.earned-a.earned)<1e-9);
     const draft={earned:a.earned===null?'':String(a.earned),possible:a.possible===null?'':String(a.possible),multiplier:String(a.multiplier??1),included:a.status!=='excluded',
-      scoreMode:rawPossible&&matches?'raw':'points',rawEarned,rawPossible,rawDerived:false};
+      scoreMode:a.possible>0&&rawPossible&&matches?'raw':'points',rawEarned,rawPossible,rawDerived:false};
     if(!average&&rawPossible&&!matches){
       const points=GradeMath.parseNumber(draft.earned),possible=GradeMath.parseNumber(draft.possible);
       const equivalent=points!==null&&points>=0&&possible>0?points/possible*Number(rawPossible):NaN;
@@ -3878,14 +3890,14 @@ const GradeDOM = (() => {
     const percentPoints=percentage?labPercentagePoints(number,possible):null;
     const counted=draft.included!==false;
     const invalidEarned=counted&&!blank&&(number===null||number<0||(percentage&&possible>0&&percentPoints===null));
-    const invalidPossible=counted&&!blank&&(possible===null||possible<=0);
+    const invalidPossible=counted&&!blank&&(possible===null||possible<0||(raw||percentage)&&possible===0);
     const invalidRawPossible=counted&&raw&&!blank&&(rawTotal===null||rawTotal<=0);
     const converted=raw&&!blank?GradeMath.convertRawScore(draft.rawEarned,draft.rawPossible,draft.possible):null;
     const earned=blank?null:raw?converted.earned:percentage?percentPoints:invalidEarned?null:number;
     const error=counted&&(invalidEarned||invalidRawPossible||invalidPossible||converted?.error);
     return {earned,possible,blank,invalidEarned,invalidPossible,invalidRawPossible,
       rawEarned:GradeMath.parseNumber(draft.rawEarned),rawPossible:rawTotal,rawDerived:Boolean(draft.rawDerived),
-      error:error?(raw?'Enter a nonnegative number correct and positive totals.':percentage?'Enter a nonnegative percentage and a positive Score total.':'Enter a nonnegative score and a positive total.'):''};
+      error:error?(possible===0&&(raw||percentage)?'For zero-point extra credit, enter earned points in Score.':raw?'Enter a nonnegative number correct and positive totals.':percentage?'Enter a nonnegative percentage and a positive Score total.':'Enter a nonnegative score and total.'):''};
   }
   function updateLabScoreDraft(draft,field,value){
     const next={...draft};
@@ -3896,6 +3908,10 @@ const GradeDOM = (() => {
     const previous=GradeMath.parseNumber(draft[field]),entered=GradeMath.parseNumber(next[field]);
     // Merely re-entering an equivalent value must not round-trip inferred raw marks.
     if(previous!==null&&entered!==null&&previous===entered)return next;
+    if(field==='possible'&&entered===0){
+      next.scoreMode='points';delete next.percentage;
+      next.rawEarned='';next.rawDerived=false;return next;
+    }
     const raw=field==='rawEarned'||field==='rawPossible';
     const percentage=field==='percentage'||(field==='possible'&&draft.scoreMode==='percentage');
     next.scoreMode=raw?'raw':percentage?'percentage':'points';
@@ -3985,6 +4001,8 @@ const GradeDOM = (() => {
       percentage.setAttribute('aria-invalid',String(fromPercentage&&state.invalidEarned));
       possible.setAttribute('aria-invalid',String(state.invalidPossible));
       rawPossible.setAttribute('aria-invalid',String(state.invalidRawPossible));
+      for(const node of [percentage,rawEarned,rawPossible])node.disabled=state.possible===0;
+      percentage.title=state.possible===0?'Zero-point extra credit has no percentage. Enter earned points in Score.':`Hypothetical score percentage for ${name}`;
       rawEarned.title=next.rawDerived?'Equivalent raw score (approximate). Your entered points are retained without raw-score conversion.':`Number correct or raw score for ${name}`;
     };
     for(const [key,node] of Object.entries(controls))node.addEventListener('input',()=>{
@@ -4993,7 +5011,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       const possible=GradeMath.parseNumber(a.possible),earned=ungraded?null:GradeMath.parseNumber(a.earned);
       const multiplier=GradeMath.parseNumber(a.multiplier??1),weightedPossible=possible*multiplier;
       const weight=rules.mode==='weighted'?(Object.hasOwn(rules.weights||{},category)?GradeMath.parseNumber(rules.weights[category]):null):0;
-      const earnedOnly=a.unlisted && possible===0;
+      const earnedOnly=possible===0;
       const weightUnavailable=earnedOnly?'Adds earned points only':possible===null||possible<=0?'Positive possible points unavailable':
         !(multiplier>0)||!Number.isFinite(weightedPossible)||weightedPossible<=0?'Positive assignment weight unavailable':
         rules.mode==='weighted'&&(weight===null||weight<0)?'Category weight unavailable':'';
