@@ -470,21 +470,6 @@ A reset of hypothetical changes is therefore not an undo of a saved policy. If a
 
 Before showing posted impacts or the weight map, the adapter reconstructs the loaded gradebook and compares category and overall totals with Aeries. Eligible embedded-score restoration happens first. The comparison checks consistency with the supplied page; it is not proof of hidden official precision or teacher-policy completeness.
 
-### Unlisted category points in the v3.1.5 candidate
-
-Aeries can include points in a category total while omitting the corresponding work from the student assignment list. After checking visible scores and their display precision, Playground can use one read-only **Unlisted points** balance per affected category in a points-based gradebook. It subtracts the counted visible earned and possible points from the two posted category totals. The balance can represent several scores or another grading adjustment. Aeries supplies no individual assignment details through this calculation.
-
-| Practice category | Earned | Possible | Grade |
-| --- | ---: | ---: | ---: |
-| Visible assignments | 180 | 200 | 90% |
-| Unlisted points | 40 | 50 | 80% |
-| Posted category total | 220 | 250 | 88% |
-| After adding a hypothetical 50/50 | 270 | 300 | 90% |
-
-The lab holds each balance fixed while visible scores, ranges, exclusions and hypothetical assignments change. Weighted courses add the balance to its own category before applying category weights. An earned-only balance adds points without adding possible points. Refreshing the posted gradebook recalculates the differences, so a newly visible score replaces its share of the balance.
-
-Playground shows a warning when the point totals are unavailable, the visible points exceed the posted totals beyond display tolerance, or the reconstructed overall grade still disagrees with Aeries. An overall percentage alone cannot determine the missing points. Missing-only views and four-point average books do not supply the inputs for this adjustment.
-
 | Check | Current behavior |
 | --- | --- |
 | Missing-only filter | Blocks reconstruction while enabled. |
@@ -507,6 +492,21 @@ There are two deliberately limited empty-course cases:
 - **Ungraded weight preview:** an empty current grade can be accepted when its category totals pass the map's reconciliation checks and the overall grade is absent or zero. Categories without a recognized numeric average still need usable earned/possible totals, normally zero; missing totals are not automatically accepted. This includes blank category grades in a native four-point book.
 
 These checks do not infer arbitrary drop-lowest rules, hidden exclusions, different assignment weighting inside a four-point rubric, bonus policies beyond earned-only zero-point rows, or additional teacher adjustments. Course-title recognition and native page selectors also have limits. Load the complete grading period and inspect the visible scores and known policy before changing a profile to explain a discrepancy. When a policy cannot be represented, the official gradebook remains authoritative.
+
+### Unlisted category points in the v3.1.5 candidate
+
+Aeries can include points in a category total while omitting the corresponding work from the student assignment list. After checking visible scores and their display precision, Playground can use one read-only **Unlisted points** balance per affected category in a points-based gradebook. It subtracts the counted visible earned and possible points from the two posted category totals. The balance can represent several scores or another grading adjustment. Aeries supplies no individual assignment details through this calculation.
+
+| Practice category | Earned | Possible | Grade |
+| --- | ---: | ---: | ---: |
+| Visible assignments | 180 | 200 | 90% |
+| Unlisted points | 40 | 50 | 80% |
+| Posted category total | 220 | 250 | 88% |
+| After adding a hypothetical 50/50 | 270 | 300 | 90% |
+
+The lab holds each balance fixed while visible scores, ranges, exclusions and hypothetical assignments change. Weighted courses add the balance to its own category before applying category weights. An earned-only balance adds points without adding possible points. Refreshing the posted gradebook recalculates the differences, so a newly visible score replaces its share of the balance.
+
+Playground shows a warning when the point totals are unavailable, the visible points exceed the posted totals beyond display tolerance, or the reconstructed overall grade still disagrees with Aeries. An overall percentage alone cannot determine the missing points. Missing-only views and four-point average books do not supply the inputs for this adjustment.
 
 ## Planned 3.1.0 assignment multipliers
 
