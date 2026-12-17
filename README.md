@@ -11,6 +11,8 @@ It is an independent, unofficial project. Hypothetical edits change the local di
 
 [Install](#install) · [Get started](#get-started) · [Find a feature](#features) · [Update](#update-manually) · [All documentation](docs/README.md)
 
+The v3.2.0 candidate adds **Save all scores locally** and a companion viewer for opening a password-encrypted gradebook while Aeries is closed. [Offline backup guide](docs/OFFLINE-SCORES.md)
+
 ## Developer and public editions are unified
 
 The Developer **2.X** build and public **3.0.0** edition are now unified in the [3.1.0 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.0), which has been published and verified. **3.0.0 remains the stable Latest release.** See the [merge result](docs/MERGE-RESULT.md) for the exact commit, artifact fingerprint, and verification limits.

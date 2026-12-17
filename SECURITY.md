@@ -4,7 +4,7 @@
 
 **Publication update:** Unified **3.1.0** has been published and verified as a **prerelease**; see [the merge result](docs/MERGE-RESULT.md). Sections labeled **Planned 3.1.0** and references to a candidate below preserve the preparation-era labels and describe additions included in that prerelease. **3.0.0 remains the stable Latest release.** The recorded browser-verification limits still apply.
 
-Aeries Playground reads the Aeries page available to the signed-in user and changes its local display. Grade calculations run in the browser; this source does not submit grades or account-setting changes to Aeries. Public schedules and KBAR playback are optional external connections. Saved configuration can reveal school, course, and assignment information even though current features do not save posted or hypothetical score values.
+Aeries Playground reads the Aeries page available to the signed-in user and changes its local display. Grade calculations run in the browser; this source does not submit grades or account-setting changes to Aeries. Public schedules and KBAR playback are optional external connections. Saved configuration can reveal school, course, and assignment information. In v3.2.0, an explicit score backup saves posted grades to an encrypted file on the user’s device.
 
 The public baseline for this policy is **3.0.0 stable**, whose publication and exact source/asset were verified on October 26, 2026. The [planned 3.1.0 additions](#planned-310-merge-additions) below describe the Developer/public integration candidate; they do not announce a published release. A moving [userscript](aeries-playground.user.js) and older tagged files can behave differently. Use the [feature guide](docs/FEATURES.md) to choose a published download, and review the actual file you install. A version label, static check, or AI review is not a security certification.
 
@@ -25,9 +25,17 @@ Open **Settings** with **S** outside editable controls, or use the userscript ma
 
 **Reload or close other open Aeries tabs after changing schedule consent, pausing, or clearing settings.** Each tab has its own state. If saving fails, a toggle can change this visit while the previously stored choice returns on reload. Check the storage status in Settings; save errors appear there immediately. Disabling the script in the manager and reloading all Aeries tabs does not depend on a successful in-app save. See [Changes in other open tabs](#changes-in-other-open-tabs).
 
+## Offline score backups in v3.2.0
+
+The viewer decrypts the chosen file in the opening page, then passes the score data to an isolated local frame containing the packaged gradebook interface and Playground code. The frame has an opaque origin and runs without access to portal credentials or persistent storage. It builds grade displays from text fields. Locking removes the frame, its grade simulations and its in-memory settings. The archive can include selected display preferences and numeric layout measurements. The exporter excludes account profile names, page HTML, executable portal code and private comments.
+
+Preparing a backup asks for a separate encryption password and makes same-origin GET requests to course gradebooks offered through the signed-in student portal. The browser supplies the existing session. The exporter checks the student identity and selected course before copying posted assignment fields and category totals. Student identity values stay in memory. The backup password, archive and score contents are never sent to a server by this feature.
+
+The exporter uses Web Crypto PBKDF2-HMAC-SHA-256 with 600,000 iterations and a new 16-byte random salt per file to derive a non-extractable AES-256-GCM key. Each file uses a fresh 12-byte IV and a 128-bit authentication tag. The version, salt and IV form the authenticated header. The viewer authenticates the file before parsing or displaying its data. Its content security policy blocks network access. Closing or locking the viewer clears the displayed scores. [Offline backup guide](docs/OFFLINE-SCORES.md)
+
 ## Page access and permissions
 
-The metadata matches `https://mvla.aeries.net/student/*`, uses `@run-at document-idle`, and requests `@noframes`. A runtime check also verifies the hostname and `/student/` path. This source does not request a password, read login cookies, fetch additional Aeries records, or contain an Aeries form-submission/API-write path. It does read the page available to the signed-in user, including selected hidden identity fields and matching embedded scores described below.
+The metadata matches `https://mvla.aeries.net/student/*`, uses `@run-at document-idle`, and requests `@noframes`. A runtime check verifies the hostname and `/student/` path. The userscript reads the signed-in page, including the identity fields and matching embedded scores described below. The v3.2.0 backup additionally reads the student's offered gradebooks on request. Aeries handles authentication. Playground has no Aeries form-submission or grade-writing path.
 
 | Requested grant | Use in this source |
 | --- | --- |

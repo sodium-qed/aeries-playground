@@ -1,5 +1,14 @@
 # Scheduled prereleases
 
+## December 20 offline gradebook prerelease
+
+| Publication | Pacific time | UTC |
+| --- | --- | --- |
+| Offline score backup documentation | Wednesday, December 16, 2026, 11:59 p.m. PST | December 17, 07:59 UTC |
+| v3.2.0 public GitHub prerelease | Sunday, December 20, 2026, 11:59 p.m. PST | December 21, 07:59 UTC |
+
+The prerelease includes the backup-enabled userscript and a standalone offline viewer. [v3.2.0 notes](RELEASE-3.2.0.md) · [Offline backup guide](OFFLINE-SCORES.md)
+
 ## December 13 category totals prerelease
 
 **v3.1.5** is planned for **Sunday, December 13, 2026 at 11:59 p.m. PST** (Monday, December 14 at 07:59 UTC). This prerelease builds on v3.1.4 and adds [unlisted category points](CALCULATIONS.md#unlisted-category-points-in-the-v315-candidate) to Grade Lab. The stable channel continues to serve v3.0.0. [Prerelease notes](RELEASE-3.1.5.md)
