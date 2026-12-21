@@ -1,0 +1,64 @@
+<style>
+:root{color-scheme:light;--top:#fff;--topText:#253f53;--rail:#133f55;--railText:#fff;--page:#f2f5f7;--surface:#fff;--heading:#fff;--headingText:#274356;--rule:#cbd5db;--muted:#536874;--accent:#087589;--link:#14577d;font:var(--baseSize,14px)/1.45 var(--portalFont,"Segoe UI"),Arial,sans-serif;color:#223642;background:var(--page)}
+*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}button,input,select{font:inherit}
+:focus-visible{outline:3px solid #bd7612;outline-offset:2px}button{cursor:pointer}
+#AeriesFullPageTop{display:flex;align-items:center;gap:16px;min-height:var(--topHeight,55px);background:var(--top);color:var(--topText);border-bottom:1px solid var(--rule);padding:0 18px}
+#AeriesFullPageTop button{background:none;color:inherit;border:0;border-radius:3px;padding:7px 9px;font-weight:600}
+#menu-toggle{font-size:23px;line-height:1}.wordmark{font-size:24px;letter-spacing:-1.3px;font-weight:650}.product{border-left:1px solid var(--rule);padding-left:16px;font-weight:600}.top-end{display:flex;align-items:center;gap:9px;margin-left:auto}
+#AeriesFullPageTopBar{height:3px;background:var(--accent)}
+#AeriesFullPageBody{display:grid;grid-template-columns:var(--railWidth,196px) minmax(0,1fr);min-height:calc(100vh - var(--topHeight,55px) - 3px)}
+#AeriesFullPageNav{background:var(--rail);color:var(--railText);padding:19px 0}.nav-link,.nav-sub{color:inherit;width:100%;display:flex;align-items:center;gap:11px;text-align:left;background:transparent;border:0;border-left:4px solid transparent;padding:10px 14px;font-size:14px}
+.nav-link{font-weight:600}.nav-sub{padding:7px 12px 7px 47px}.nav-link:hover,.nav-sub:hover{background:rgba(255,255,255,.11)}#AeriesFullPageNav [aria-current="page"]{border-left-color:#66d6d2;background:rgba(255,255,255,.15);font-weight:700}
+.nav-symbol{display:inline-block;width:20px;text-align:center;font-size:18px}.chev{margin-left:auto}body.rail-closed #AeriesFullPageNav{display:none}body.rail-closed #AeriesFullPageBody{grid-template-columns:minmax(0,1fr)}
+#AeriesFullPageContent{min-width:0;padding:18px clamp(14px,2.5vw,34px) 40px}
+.page-heading{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;margin:0 0 14px}
+h1{font-size:24px;font-weight:600;letter-spacing:-.4px;margin:0}h2{font-size:18px;font-weight:600}.stamp{color:var(--muted);font-size:12px;margin:1px 0 0}
+.controls{display:flex;align-items:center;gap:7px 11px;flex-wrap:wrap}.controls label{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+.control,.controls select,.direction{background:white;color:#234a60;border:1px solid #a8b8c1;border-radius:4px;padding:5px 9px}
+.direction{font-size:22px;padding:0 9px;line-height:28px}.direction:disabled{opacity:.4;cursor:default}
+#missing{margin:0 0 12px;padding:8px 12px;background:#fff4df;border-left:4px solid #b87b28;color:#67410a}
+.widget-wrapper{background:var(--surface);border:1px solid var(--rule);border-radius:5px;margin:0 0 15px;min-width:0}
+.CatHeader{min-height:42px;margin:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;color:var(--headingText);background:var(--heading);border-bottom:1px solid var(--rule);border-radius:5px 5px 0 0}
+.widget-title{font:600 16px/1.35 "Segoe UI",Arial,sans-serif;margin:0}.widget-body{padding:12px 14px}.classesSection{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr));gap:10px}
+.classesSection>.Card{position:relative;border:1px solid #ccd6dc;border-radius:var(--cardRadius,4px);padding:var(--cardPadY,13px) var(--cardPadX,13px);min-width:0;background:var(--surface);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 11px;align-content:start}
+.TextHeading{font-weight:650;font-size:var(--titleSize,17px);line-height:1.3}.classesSection>.Card>a.TextHeading{color:var(--link);text-decoration:underline;text-underline-offset:2px;grid-column:1;overflow-wrap:anywhere}
+.classesSection>.Card>.Period,.classesSection>.Card>.course-info{grid-column:1;color:#476172;font-size:12px}
+.classesSection>.Card>.RightSide{grid-area:1/2/4/3;text-align:right}.Grade{font-size:19px;font-weight:650;white-space:nowrap}.Grade>span{display:block;font-size:14px;font-weight:500}
+.classesSection>.Card>[data-ap-owned]{grid-column:1/-1;min-width:0}.summary-only{color:#4e606c}
+.widget-body>p,.empty{margin:0;padding:8px 0;color:var(--muted)}
+.details-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}.details-bar label{font-weight:600}.details-bar select{max-width:100%}.detail-options{margin:0 0 10px}.detail-options label{font-weight:400}.detail-options input{accent-color:var(--accent)}
+.table-scroll{overflow-x:auto;max-width:100%}.data-table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}
+.data-table th{background:#e8eff3;font-weight:600;color:#294653}.data-table td,.data-table th{padding:7px 9px;border:1px solid #d7e0e5;text-align:left}
+.data-table th{white-space:nowrap}.data-table tbody tr:nth-child(even){background:#f6f8f9}.data-table td{overflow-wrap:anywhere}
+.row-link{font:inherit;font-weight:600;color:var(--link);text-decoration:underline;background:none;border:none;padding:2px}
+.widget-body .GradebookDetailsTable{width:100%}#assignment-panel[data-view="card"] .TableView,#assignment-panel[data-view="table"] .CardView{display:none}
+#assignment-panel[data-view="card"] .GradebookDetailsTable{border-spacing:0 6px;border-collapse:separate}
+.GradebookDetailsTable>tbody>tr.CardView{background:transparent}.GradebookDetailsTable>tbody>tr.CardView>td{padding:0;border:0}
+.CardView .Card{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;background:var(--surface);border:1px solid var(--rule);border-radius:4px}
+.CardView .TextHeading{color:var(--link);font-size:16px}.CardView .RightSide{min-width:120px;text-align:right}.CardView .ScoreCard{font-weight:650}
+.card-category{font-weight:600;font-size:13px}.facts{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:12px;color:#536773;margin-top:6px}
+.full-total{font-weight:700}.pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.pager:empty{display:none}
+@media(max-width:760px){#AeriesFullPageBody{grid-template-columns:minmax(0,1fr)}#AeriesFullPageNav{position:absolute;top:calc(var(--topHeight,55px) + 3px);left:0;z-index:5;height:calc(100vh - var(--topHeight,55px) - 3px);width:min(235px,84vw);box-shadow:5px 6px 18px #152f4640}#AeriesFullPageTop{padding:0 9px;gap:8px}.product{padding-left:8px}.top-end{gap:1px}.top-end button{font-size:12px}.wordmark{font-size:21px}#AeriesFullPageContent{padding:12px 10px 32px}.widget-body{padding:9px}.classesSection{grid-template-columns:1fr}.details-bar select{width:min(100%,245px)}.CardView .Card{flex-wrap:wrap}.CardView .RightSide{text-align:left}.table-scroll{scrollbar-width:thin}.page-heading{gap:7px}}
+@media(max-width:400px){.product{display:none}.top-end{gap:0}}
+#AeriesFullPageTop{position:sticky;top:0;z-index:8}#AeriesFullPageTopBar{position:sticky;top:var(--topHeight,55px);z-index:8}
+#totals{scroll-margin-top:calc(var(--topHeight,55px) + 12px)}.section-toggle{color:inherit;background:transparent;border:0;font-size:18px;min-width:32px}
+@media(min-width:761px){.saved-card-layout .classesSection{grid-template-columns:repeat(var(--cardColumns),minmax(0,1fr))}}
+@media(max-width:760px){#AeriesFullPageNav{position:fixed}}
+</style>
+<header id="AeriesFullPageTop">
+<button type="button" id="menu-toggle" aria-label="Toggle navigation" aria-controls="AeriesFullPageNav" aria-expanded="true">☰</button>
+<span class="wordmark">Aeries</span><span class="product">Student Portal</span>
+<div class="top-end"><strong>Playground · Offline</strong><button type="button" id="lock">Lock gradebook</button></div>
+</header>
+<div id="AeriesFullPageTopBar"></div>
+<div id="AeriesFullPageBody">
+<nav id="AeriesFullPageNav" aria-label="Student portal">
+<button type="button" class="nav-link NavDashboard" data-route="dashboard"><span class="nav-symbol" aria-hidden="true">⌂</span>Dashboard</button>
+<button type="button" class="nav-link NavGrades" id="grades-nav" aria-controls="grade-links" aria-expanded="true"><span class="nav-symbol" aria-hidden="true">▤</span>Grades<span class="chev" aria-hidden="true">▾</span></button>
+<div id="grade-links"><button type="button" class="nav-sub" data-route="summary">Gradebook</button><button type="button" class="nav-sub" data-route="details">Gradebook Details</button></div>
+<button type="button" class="nav-link" id="settings"><span class="nav-symbol" aria-hidden="true">⚙</span>Playground settings</button>
+</nav>
+<main id="AeriesFullPageContent">
+<div class="page-heading"><div><h1 id="page-title" tabindex="-1">Student Dashboard</h1><p id="stamp" class="stamp"></p></div><div class="controls" id="view-controls"></div></div>
+<p id="missing" hidden></p><div id="screen"></div>
+</main></div>

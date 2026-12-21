@@ -369,7 +369,7 @@ test('local controls use text nodes, detached form ownership and non-submit butt
     Object.defineProperty(node, 'innerHTML', { set() { throw new Error('HTML interpolation is forbidden'); } });
     elements.push(node); return node;
   } };
-  const api = runInNewContext(between('  function el(tag, text, attrs = {})', '  function courseDefaults(title)') + '\n({el,button,input})', { document });
+  const api = runInNewContext(between('  function el(tag, text, attrs = {})', '  function courseDefaults(') + '\n({el,button,input})', { document });
   const invented = '<img src=x onerror="throw 1"> & <script>throw 2</script>';
   const display = api.el('span', invented, { title: invented });
   assert.equal(display.textContent, invented);
