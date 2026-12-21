@@ -101,6 +101,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          trap 'echo "Release verification stopped at line $LINENO"' ERR
           tag=v3.2.0
           commit=$(git rev-parse HEAD)
           title='Aeries Playground v3.2.0 prerelease'
@@ -127,6 +128,8 @@ jobs:
               (([.assets[].name] - ["aeries-playground.user.js","aeries-offline-viewer.html"])|length==0)' <<< "$1" >/dev/null
           }
           state=$(lookup)
+          test -n "$state" || { echo "Previous run created a draft. Waiting for it to become visible."; sleep 8; state=$(lookup); test -n "$state"; }
+          jq '{id,tag_name,name,target_commitish,draft,prerelease,assets:[.assets[].name]}' <<< "$state"
           if [[ -n "$state" ]]; then check_release "$state"; fi
           remote_tag=$(git ls-remote origin "refs/tags/$tag")
           if [[ -z "$remote_tag" ]]; then
