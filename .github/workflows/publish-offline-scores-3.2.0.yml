@@ -1,0 +1,168 @@
+name: Publish Aeries Playground v3.2.0 prerelease
+on:
+  push:
+    branches: [release/publish-offline-scores-3.2.0]
+    paths: ['.github/workflows/publish-offline-scores-3.2.0.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-offline-scores-3-2-0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sodium-qed/aeries-playground'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore original commit identities from verified candidate trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree 107669502f370780135b56c3d10bfc6ca415d1e9
+          parent 2f88e476a44740602569c6d404d3b2ac62f3ab32
+          parent 2a3903c831f19846a079cdefff2b1d838d639d60
+          author Codex <codex@openai.com> 1796918033 -0800
+          committer Codex <codex@openai.com> 1796918033 -0800
+          
+          Merge branch 'main' into prerelease/category-balances-3.1.5
+          GIT_COMMIT
+          )
+          test "$actual" = 3d7b6a7ed23e5a264b75494480ea514e0503aa0b
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree b99d600be66fd9cfc58de342c22df2dfa6c7f60d
+          parent 3d7b6a7ed23e5a264b75494480ea514e0503aa0b
+          author Codex <codex@openai.com> 1796918797 -0800
+          committer Codex <codex@openai.com> 1796918797 -0800
+          
+          Account for unlisted category points in Grade Lab projections
+          GIT_COMMIT
+          )
+          test "$actual" = 42145d2a78d79532aa2d39246a039c1ba37be2a1
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree 7c76ad873b5f6b2d9dd0ee79583f279f04a3ddfa
+          parent 42145d2a78d79532aa2d39246a039c1ba37be2a1
+          author Codex <codex@openai.com> 1796963414 -0800
+          committer Codex <codex@openai.com> 1796963414 -0800
+          
+          Back up posted gradebooks to encrypted files and view them offline
+          GIT_COMMIT
+          )
+          test "$actual" = 0008ab656bf061be998bdc26b16c8380792807f5
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree 8f3a8b21240a4c27e0b26be0faaba8ace7a94174
+          parent 0008ab656bf061be998bdc26b16c8380792807f5
+          author Codex <codex@openai.com> 1796963213 -0800
+          committer Codex <codex@openai.com> 1796963414 -0800
+          
+          Document upcoming encrypted score backups and offline viewing
+          GIT_COMMIT
+          )
+          test "$actual" = 879eb3eec4ce4cf4a8d6bb87f93d9c4a4da9fb10
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree de736184b2a524c3bd11695f3a8843165a7a8445
+          parent 879eb3eec4ce4cf4a8d6bb87f93d9c4a4da9fb10
+          author Codex <codex@openai.com> 1796965337 -0800
+          committer Codex <codex@openai.com> 1796965337 -0800
+          
+          Run Playground inside a locally reconstructed Aeries gradebook
+          GIT_COMMIT
+          )
+          test "$actual" = adfa4d248cec2276d24aa5bb906ea66adb845c7e
+          actual=$(git hash-object -w -t commit --stdin <<'GIT_COMMIT'
+          tree 77e534deb934011b1b708217e93b91d412753eae
+          parent adfa4d248cec2276d24aa5bb906ea66adb845c7e
+          author Codex <codex@openai.com> 1796965321 -0800
+          committer Codex <codex@openai.com> 1796965337 -0800
+          
+          Describe Aeries grade screens and shared Playground tools in the viewer
+          GIT_COMMIT
+          )
+          test "$actual" = af13720d7b728e0c3fd7d3542c5c4ac16e48f9ae
+          git checkout --detach af13720d7b728e0c3fd7d3542c5c4ac16e48f9ae
+          test "$(git rev-parse HEAD^{tree})" = 77e534deb934011b1b708217e93b91d412753eae
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify release candidate
+        run: |
+          node scripts/build-offline-viewer.mjs --check
+          node --test tests/*.test.mjs
+          node scripts/check-userscripts.mjs
+          node scripts/check-documentation.mjs
+      - name: Publish verified release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v3.2.0
+          commit=$(git rev-parse HEAD)
+          title='Aeries Playground v3.2.0 prerelease'
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          latest() { api releases/latest --jq '[.id,.tag_name,.draft,.prerelease]|@tsv'; }
+          stable=$(latest)
+          test "$stable" = $'423949198\tv3.0.0\tfalse\tfalse'
+          lookup() {
+            api 'releases?per_page=100' --paginate --slurp | jq -c --arg t "$tag" '[.[][]|select(.tag_name==$t)]|if length>1 then error("duplicate release") else .[] end'
+          }
+          files=(aeries-playground.user.js aeries-offline-viewer.html)
+          test "$(wc -c < "${files[0]}")" -eq 427415
+          test "$(wc -c < "${files[1]}")" -eq 419705
+          sha256sum --check <<'SUMS'
+          77fb0747e22f73a4b4740fea14145cfa21b22875a877487e115c6d678984236b  aeries-playground.user.js
+          3617f2e9e776ea83dfc57081c6951808d353287525edbbf9c971a90e64ff5650  aeries-offline-viewer.html
+          SUMS
+          notes="$RUNNER_TEMP/notes.md"
+          sed "s|(OFFLINE-SCORES.md)|(https://github.com/$GITHUB_REPOSITORY/blob/$tag/docs/OFFLINE-SCORES.md)|;s|(RELEASE-SCHEDULE.md#|(https://github.com/$GITHUB_REPOSITORY/blob/$tag/docs/RELEASE-SCHEDULE.md#|" docs/RELEASE-3.2.0.md > "$notes"
+          check_release() {
+            jq -e --rawfile body "$notes" --arg title "$title" --arg c "$commit" '
+              .name==$title and .prerelease and ((.body|rtrimstr("\n"))==($body|rtrimstr("\n"))) and
+              (.draft==false or .target_commitish==$c) and
+              (([.assets[].name] - ["aeries-playground.user.js","aeries-offline-viewer.html"])|length==0)' <<< "$1" >/dev/null
+          }
+          state=$(lookup)
+          if [[ -n "$state" ]]; then check_release "$state"; fi
+          remote_tag=$(git ls-remote origin "refs/tags/$tag")
+          if [[ -z "$remote_tag" ]]; then
+            if [[ -n "$state" ]]; then jq -e '.draft' <<< "$state" >/dev/null; fi
+            gh auth setup-git
+            git push origin "$commit:refs/tags/$tag"
+          else
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$commit"
+          fi
+          if [[ -z "$state" ]]; then
+            gh release create "$tag" --verify-tag --target "$commit" --draft --prerelease --latest=false --title "$title" --notes-file "$notes"
+            state=$(lookup)
+          fi
+          check_release "$state"
+          id=$(jq -er .id <<< "$state")
+          for f in "${files[@]}"; do
+            aid=$(jq -r --arg f "$f" '.assets[]|select(.name==$f)|.id' <<< "$state")
+            if [[ -z "$aid" ]]; then
+              jq -e '.draft' <<< "$state" >/dev/null
+              gh release upload "$tag" "$f"
+              state=$(api "releases/$id")
+              aid=$(jq -er --arg f "$f" '.assets[]|select(.name==$f)|.id' <<< "$state")
+            fi
+            api "releases/assets/$aid" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/download"
+            cmp "$f" "$RUNNER_TEMP/download"
+          done
+          test "$(latest)" = "$stable"
+          if jq -e '.draft' <<< "$state" >/dev/null; then
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+          fi
+          state=$(api "releases/tags/$tag")
+          check_release "$state"
+          jq -e '.draft==false and (.assets|length==2)' <<< "$state" >/dev/null
+          test "$(latest)" = "$stable"
+          for f in "${files[@]}"; do
+            url=$(jq -er --arg f "$f" '.assets[]|select(.name==$f)|.browser_download_url' <<< "$state")
+            curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/download"
+            cmp "$f" "$RUNNER_TEMP/download"
+          done
