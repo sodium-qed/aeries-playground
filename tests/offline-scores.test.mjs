@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { createHash, webcrypto } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+
+const exporter = readFileSync(new URL('../aeries-playground.user.js', import.meta.url), 'utf8');
+const viewer = readFileSync(new URL('../aeries-offline-viewer.html', import.meta.url), 'utf8');
+const inline = viewer.match(/<script>([\s\S]*?)<\/script>/)[1];
+const context = {crypto: webcrypto, TextEncoder, TextDecoder, Blob, Uint8Array, maxBytes: 24 * 1024 * 1024};
+const encrypt = runInNewContext('(' + exporter.match(/    (async function encrypt\([\s\S]*?)\n    function close\(/)[1].trim() + ')', context);
+const decrypt = runInNewContext(inline.slice(inline.indexOf('  const assignmentColumns'), inline.indexOf('  function lock(')) + '\ndecrypt', context);
+const example = {version: 1, saved: '2026-01-10T12:00:00Z', courses: [
+  {title:'Fictional course', term:'F', dashboardGrade:'', dashboardMark:'', assignments:[], totals:[]}
+], unavailable:[]};
+
+test('the installed exporter and standalone viewer round-trip the authenticated archive', async () => {
+  const first = new Uint8Array(await (await encrypt(example, 'fictional passphrase')).arrayBuffer());
+  const second = new Uint8Array(await (await encrypt(example, 'fictional passphrase')).arrayBuffer());
+  assert.equal(new TextDecoder().decode(first.subarray(0, 8)), 'APGS0001');
+  assert.notDeepEqual(first.subarray(8, 24), second.subarray(8, 24));
+  assert.notDeepEqual(first.subarray(24, 36), second.subarray(24, 36));
+  assert.equal(Buffer.from(first).includes(Buffer.from(example.courses[0].title)), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(await decrypt(first.buffer, 'fictional passphrase'))), example);
+  await assert.rejects(decrypt(first.buffer, 'other password'));
+  for (const offset of [0, 8, 24, 36, first.length - 1]) {
+    const modified = first.slice();
+    modified[offset] ^= 1;
+    await assert.rejects(decrypt(modified.buffer, 'fictional passphrase'));
+  }
+  await assert.rejects(decrypt(first.slice(0, 40).buffer, 'fictional passphrase'));
+});
+
+test('viewer rejects unsupported or malformed authenticated snapshots before display', async () => {
+  for (const invalid of [{...example, version: 2}, {...example, courses: []},
+    {...example, courses: [{...example.courses[0], assignments: [{name:'Incomplete row'}]}]}]) {
+    const archive = await encrypt(invalid, 'fixture only');
+    await assert.rejects(decrypt(await archive.arrayBuffer(), 'fixture only'), /Invalid backup/);
+  }
+});
+
+test('offline viewer permits its single embedded script by hash and denies network connections', () => {
+  const digest = createHash('sha256').update(inline).digest('base64');
+  assert.ok(viewer.includes("script-src 'sha256-" + digest + "';"));
+  for (const rule of ["default-src 'none'", "connect-src 'none'", "form-action 'none'"]) assert.ok(viewer.includes(rule));
+  assert.equal([...viewer.matchAll(/<script\b/gi)].length, 1);
+  assert.doesNotMatch(viewer, /<script[^>]+src=|<link\b|<iframe\b/i);
+});

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Aeries Playground
 // @namespace    local.aeries-playground
-// @version      3.1.5
-// @description  Aeries grade tools, a configurable purple bonus grade band, saved and temporary /4 assignment weights, native regression forecasts, validated fractional-score recovery and conservative rounding-aware targets, an assignment weight map with an optional ungraded-work preview, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, a next-class countdown that continues after school using mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
+// @version      3.2.0
+// @description  Encrypted score backups for offline viewing, Aeries grade tools, a configurable purple bonus grade band, saved and temporary /4 assignment weights, native regression forecasts, validated fractional-score recovery and conservative rounding-aware targets, an assignment weight map with an optional ungraded-work preview, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, a next-class countdown that continues after school using mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
 // @match        https://mvla.aeries.net/student/*
 // @run-at       document-idle
 // @noframes
@@ -19,6 +19,9 @@
 // ==/UserScript==
 
 /*
+ * 3.2.0 prerelease: Save posted scores to a password-encrypted file and
+ * open it in the standalone offline gradebook. See docs/OFFLINE-SCORES.md.
+ *
  * 3.1.5 prerelease: Carry unlisted category points from the posted summary
  * into Grade Lab projections. Individual hidden assignments stay unknown.
  *
@@ -61,9 +64,11 @@
  * PRIVACY, PERMISSIONS, AND SECURITY NOTES
  *
  * This source reads the current Aeries page and changes its local display.
- * Grade calculations run in the browser. It does not submit grade changes,
- * change account settings, request a password, read login cookies, or fetch
- * additional Aeries records. These are descriptions of this file, not a
+ * Grade calculations run in the browser. Starting a score backup reads the
+ * offered gradebooks through the signed-in portal and encrypts a local file
+ * with a separate backup password. The script does not submit grade changes,
+ * change account settings, request Aeries credentials, or read login cookies.
+ * These are descriptions of this file, not a
  * security certification or protection against a malicious replacement.
  * Full policy and reporting instructions: SECURITY.md in the official repository.
  *
@@ -4836,6 +4841,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
   }
   function scan() {
     if(pageSuspended)return;
+    offlineScores.refresh();
     kbar.reconcile();
     syncAeriesFont();
     const current=db.settings.enabled?GradeDOM.currentCourse():null;
@@ -5611,5 +5617,311 @@ window.addEventListener('pagehide',abortScheduleRequests);
   });
   try{GM_registerMenuCommand('Aeries Playground — open settings (S)',()=>openPanel('settings'));}catch{/* The S keyboard shortcut remains available. */}
   try{GM_registerMenuCommand('Aeries Playground — KBAR play/pause (P)',()=>kbar.toggle());}catch{/* The P shortcut remains available. */}
+  const offlineScores = createOfflineScores();
+  window.addEventListener('pagehide', offlineScores.close);
   scan();
+
+  // Archive the ordinary gradebook response before Playground annotates the page.
+  function createOfflineScores() {
+    const base = location.origin + '/student/';
+    const switchPath = '/student/widgets/classsummary/redirecttogradebook';
+    const detailsPath = /^\/student\/gradebookdetails(?:\.aspx)?\/?$/i;
+    const maxBytes = 24 * 1024 * 1024;
+    const cleanText = GradeDOM.cleanText;
+    let entry, dialog, controller, downloadUrl;
+
+    class SessionChanged extends Error {}
+
+    function identity(root) {
+      function value(id) {
+        const fields = root.querySelectorAll('input[id="ctl00_' + id + '"]');
+        return fields.length === 1 && /^\d+$/.test(fields[0].value) ? fields[0].value : '';
+      }
+      const person = value('PID'), school = value('SC'), student = value('SN');
+      if (person) return 'p:' + person;
+      if (school && student) return 's:' + school + '/' + student;
+      return '';
+    }
+
+    function checkSession(root, expected) {
+      if (!expected || identity(root) !== expected || identity(document) !== expected) {
+        throw new SessionChanged('The signed-in student could not be verified. Reopen the dashboard and start a new backup.');
+      }
+    }
+
+    function courseKey(book) {
+      return JSON.stringify([book.number, book.term, book.school]);
+    }
+
+    function bookFromOption(option) {
+      if (!option || option.disabled) return null;
+      const parts = option.value.split('_');
+      if (parts.length < 4) return null;
+      const [number, term, , school] = parts;
+      if (!/^\d+$/.test(number) || !/^\d+$/.test(school) || !term) return null;
+      return {number, term, school, optionValue: option.value, title: cleanText(option)};
+    }
+
+    function safeURL(raw) {
+      if (!raw) return null;
+      try {
+        const url = new URL(raw, base);
+        return url.origin === location.origin && !url.username && !url.password ? url : null;
+      } catch { return null; }
+    }
+
+    function cardBooks() {
+      const books = [];
+      const grades = new Map(GradeDOM.readCards().map(card => [card.titleElement, card]));
+      for (const anchor of document.querySelectorAll('.classesSection > .Card > a.TextHeading[href]')) {
+        let url = safeURL(anchor.getAttribute('href'));
+        if (url && /^\/student\/redirect\/?$/i.test(url.pathname)) {
+          if (['SC','SN'].some(key => url.searchParams.has(key) &&
+            url.searchParams.get(key) !== document.getElementById('ctl00_' + key)?.value)) continue;
+          const path = url.searchParams.get('ReturnPage') || '';
+          if (!/^\/?(?:student\/)?Widgets\/ClassSummary\/RedirectToGradebook\?/i.test(path)) continue;
+          url = safeURL(path.replace(/^\/?(?:student\/)?/i, ''));
+        }
+        if (!url || url.pathname.toLowerCase() !== switchPath) continue;
+        const number = url.searchParams.get('GradebookNumber'), term = url.searchParams.get('Term'), school = url.searchParams.get('SC');
+        if (!/^\d+$/.test(number || '') || !term || !/^\d+$/.test(school || '')) continue;
+        const card = grades.get(anchor);
+        books.push({number, term, school, title: anchor.dataset.apOriginalTitle || cleanText(anchor), cds: url.searchParams.get('CDS'),
+          dashboardGrade: card?.raw || '', dashboardMark: card ? dashboardOriginalMark(card) : ''});
+      }
+      return books;
+    }
+
+    function switchURL(book) {
+      const url = new URL('Widgets/ClassSummary/RedirectToGradebook', base);
+      url.searchParams.set('GradebookNumber', book.number);
+      url.searchParams.set('Term', book.term);
+      url.searchParams.set('SC', book.school);
+      if (book.cds) url.searchParams.set('CDS', book.cds);
+      return url;
+    }
+
+    async function readPage(url, expected, signal) {
+      const timeout = AbortSignal.timeout(20000);
+      const response = await fetch(url, {method: 'GET', credentials: 'same-origin', mode: 'same-origin',
+        cache: 'no-store', referrerPolicy: 'same-origin', signal: AbortSignal.any([signal, timeout])});
+      const final = safeURL(response.url);
+      if (response.status === 401 || !final || (!detailsPath.test(final.pathname) && final.pathname.toLowerCase() !== switchPath)) {
+        throw new SessionChanged('Aeries left the signed-in gradebook. Sign in again before starting a new backup.');
+      }
+      if (!response.ok) throw new Error('The gradebook could not be loaded.');
+      // A detached template leaves scripts, images, frames, and portal event handlers inert.
+      const template = document.createElement('template');
+      template.innerHTML = await response.text();
+      checkSession(template.content, expected);
+      return template.content;
+    }
+
+    function parseBook(root, book) {
+      const selected = bookFromOption(root.querySelector('select[id$="_dlGN"]')?.selectedOptions[0]);
+      if (!selected || courseKey(selected) !== courseKey(book) || book.optionValue && selected.optionValue !== book.optionValue) {
+        throw new Error('Aeries returned another course.');
+      }
+      if (root.querySelector('input[id$="_chkMissingAssignmentOnly"]')?.checked) {
+        throw new Error('Turn off Show only missing assignments before saving.');
+      }
+      const info = GradeDOM.listTables(root).find(t => t.nativeAeries);
+      if (!info || info.headers.length < 4) throw new Error('The full assignment table was unavailable.');
+      const column = pattern => info.headers.findIndex(h => pattern.test(h));
+      const due = column(/^due(?: date)?$/i), assigned = column(/^(?:assigned|date assigned|assigned date)$/i);
+      const complete = column(/^complete$/i), graded = column(/^grading complete$/i);
+      const assignments = Array.from(info.element.querySelectorAll('tr.assignment-info'), row => {
+        const cells = [...row.cells];
+        const score = row.querySelector('td[id$="_tdScore"]');
+        if (cells.length < 4 || !score) throw new Error('An assignment row was incomplete.');
+        const number = cells[0].cloneNode(true);
+        number.querySelectorAll('.assignment-details,[data-ap-owned]').forEach(n => n.remove());
+        return {number: cleanText(number), name: cleanText(cells[1]), category: cleanText(cells[2]),
+          assigned: cleanText(cells[assigned]), due: cleanText(cells[due]), score: cleanText(score),
+          grade: cleanText(row.querySelector('[id$="_tdPerc"]')), complete: cleanText(cells[complete]), graded: cleanText(cells[graded])};
+      });
+      // An unfamiliar row layout could otherwise look like an empty gradebook.
+      if (!assignments.length && [...info.element.querySelectorAll('tbody tr')].some(row =>
+        row.querySelector('td[id$="_tdScore"],.ScoreCard') || cleanText(row) && !/^no (?:assignments|records|items)\b/i.test(cleanText(row)))) {
+        throw new Error('The assignment layout could not be read.');
+      }
+      const totals = Array.from(root.querySelectorAll('tr[id*="DataSummary"][id$="_trSummary"]'), row => {
+        const read = suffix => cleanText(row.querySelector('[id$="_' + suffix + '"]'));
+        return {name: read('tdDESC'), weight: read('tdPctOfGrade'), earned: read('tdPTS'), possible: read('tdMX'),
+          grade: read('tdPCT'), mark: read('tdMK') || read('tdMark')};
+      }).filter(row => row.name);
+      return {title: selected.title, term: book.term, dashboardGrade: book.dashboardGrade || '',
+        dashboardMark: book.dashboardMark || '', assignments, totals};
+    }
+
+    async function collect(signal, status) {
+      const expected = identity(document);
+      checkSession(document, expected);
+      const cards = cardBooks();
+      const menuSelector = 'select[id$="_dlGN"]';
+      const liveMenu = document.querySelector(menuSelector);
+      const menuBook = bookFromOption(liveMenu?.selectedOptions[0]);
+      const nav = [...document.querySelectorAll('a[href]')].map(a => safeURL(a.getAttribute('href')))
+        .find(url => url && detailsPath.test(url.pathname));
+      const seedURL = menuBook ? switchURL(menuBook) : nav || (cards.length && switchURL(cards[0]));
+      if (!seedURL) throw new Error('Open Gradebook Details and try again.');
+      status('Reading the course list…');
+      let seed, seedFailure;
+      try { seed = await readPage(seedURL, expected, signal); } catch (error) {
+        if (error instanceof SessionChanged || signal.aborted || (!cards.length && !liveMenu)) throw error;
+        seedFailure = error;
+      }
+      const roster = new Map();
+      for (const book of cards) roster.set(courseKey(book), book);
+      for (const menu of [liveMenu, seed?.querySelector(menuSelector)]) {
+        for (const option of menu?.options || []) {
+          const book = bookFromOption(option);
+          if (!book) continue;
+          const key = courseKey(book), prior = roster.get(key);
+          if (prior?.optionValue && prior.optionValue !== book.optionValue) {
+            // Two picker choices can share a navigation URL. Check the full returned option for each.
+            delete prior.dashboardGrade; delete prior.dashboardMark;
+            roster.set(key + ':' + book.optionValue, book);
+          } else roster.set(key, {...prior, ...book});
+        }
+      }
+      if (!roster.size) throw new Error('Aeries did not offer any course gradebooks.');
+      const seedBook = bookFromOption(seed?.querySelector(menuSelector)?.selectedOptions[0]);
+      const original = menuBook || seedBook;
+      let switched = false, lastVerified;
+      const courses = [], unavailable = [];
+      for (const book of roster.values()) {
+        signal.throwIfAborted();
+        checkSession(document, expected);
+        status('Reading ' + (courses.length + unavailable.length + 1) + ' of ' + roster.size + ' · ' + book.title);
+        try {
+          const fromSeed = seedBook && courseKey(seedBook) === courseKey(book) && (!book.optionValue || seedBook.optionValue === book.optionValue);
+          if (!fromSeed) switched = true;
+          const root = fromSeed ? seed : await readPage(switchURL(book), expected, signal);
+          courses.push(parseBook(root, book));
+          lastVerified = book;
+        } catch (error) {
+          if (error instanceof SessionChanged || signal.aborted) throw error;
+          unavailable.push({title: book.title, term: book.term,
+            dashboardGrade: book.dashboardGrade || '', dashboardMark: book.dashboardMark || ''});
+        }
+      }
+      // Aeries can remember the last gradebook visited by the session.
+      if (original && switched && lastVerified) {
+        try { await readPage(switchURL(original), expected, signal); } catch (error) {
+          if (error instanceof SessionChanged || signal.aborted || courseKey(lastVerified) === courseKey(original)) throw error;
+          await readPage(switchURL(lastVerified), expected, signal);
+        }
+      }
+      checkSession(document, expected);
+      if (!courses.length && !unavailable.some(book => book.dashboardGrade || book.dashboardMark)) {
+        throw new Error(seedFailure?.message || 'No complete gradebooks could be saved. Check the connection and turn off “Show only missing assignments” in Aeries.');
+      }
+      return {version: 1, saved: new Date().toISOString(), courses, unavailable};
+    }
+
+    async function encrypt(snapshot, password) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(JSON.stringify(snapshot));
+      const header = new Uint8Array(36);
+      header.set(encoder.encode('APGS0001'));
+      const salt = crypto.getRandomValues(header.subarray(8, 24));
+      const iv = crypto.getRandomValues(header.subarray(24));
+      const phrase = encoder.encode(password);
+      try {
+        if (data.length + header.length + 16 > maxBytes) throw new Error('This backup exceeds the 24 MiB file limit.');
+        const material = await crypto.subtle.importKey('raw', phrase, 'PBKDF2', false, ['deriveKey']);
+        const key = await crypto.subtle.deriveKey({name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt},
+          material, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+        const ciphertext = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: header, tagLength: 128}, key, data);
+        return new Blob([header, ciphertext], {type: 'application/octet-stream'});
+      } finally { phrase.fill(0); data.fill(0); }
+    }
+
+    function close() {
+      controller?.abort();
+      controller = null;
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      downloadUrl = null;
+      if (dialog) {
+        dialog.querySelectorAll('input').forEach(input => { input.value = ''; });
+        dialog.remove();
+        dialog = null;
+        entry?.focus();
+      }
+    }
+
+    function open() {
+      if (dialog || !db.settings.enabled) return;
+      dialog = el('dialog', null, {'data-ap-owned': 'backup', 'aria-labelledby': 'ap-backup-title'});
+      dialog.style.cssText = 'width:min(28rem,90vw);padding:1.5rem;border:1px solid #b7c7dc;border-radius:10px;color:#182f4a;background:white';
+      const style = el('style', '[data-ap-owned="backup"] fieldset{border:0;padding:0;margin:0}[data-ap-owned="backup"] label{display:block;margin:12px 0}[data-ap-owned="backup"] input{display:block;width:100%;box-sizing:border-box;padding:6px}[data-ap-owned="backup"] a{display:block;margin:10px 0}');
+      const formId = 'ap-score-backup-form';
+      const form = el('form', null, {id: formId, autocomplete: 'off'});
+      const first = el('input', null, {type: 'password', form: formId, autocomplete: 'new-password', required: ''});
+      const again = el('input', null, {type: 'password', form: formId, autocomplete: 'new-password', required: ''});
+      const submit = el('button', 'Prepare encrypted backup', {type: 'submit', form: formId});
+      const status = el('p', '', {role: 'status', 'aria-live': 'polite'});
+      const cancel = button('Close', close);
+      const fields = el('fieldset');
+      fields.append(field('Backup password', first), field('Confirm backup password', again), submit);
+      form.append(fields);
+      dialog.append(style, el('h2', 'Save all scores locally', {id: 'ap-backup-title'}),
+        el('p', 'Choose a separate, long backup password. You will need it and the offline viewer to open this file. A forgotten password cannot be reset.'),
+        form, status, cancel);
+      dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (controller) return;
+        if (!crypto.subtle || !AbortSignal.any) { status.textContent = 'Use an up-to-date browser with Web Crypto support.'; return; }
+        if (!first.value || first.value !== again.value) { status.textContent = 'Enter the same backup password twice.'; again.focus(); return; }
+        let password = first.value;
+        first.value = again.value = '';
+        fields.disabled = true;
+        const run = new AbortController();
+        controller = run;
+        try {
+          const snapshot = await collect(run.signal, message => { status.textContent = message; });
+          run.signal.throwIfAborted();
+          status.textContent = 'Encrypting the backup…';
+          const blob = await encrypt(snapshot, password);
+          run.signal.throwIfAborted();
+          const count = snapshot.courses.length, missed = snapshot.unavailable;
+          status.textContent = missed.length ? 'Saved assignment details for ' + count + ' of ' + (count + missed.length) + ' gradebooks. Unavailable: ' + missed.map(b => b.title).join(', ') + '.' :
+            'All ' + count + ' offered gradebooks are ready.';
+          downloadUrl = URL.createObjectURL(blob);
+          const link = el('a', missed.length ? 'Download partial encrypted backup' : 'Download encrypted backup',
+            {href: downloadUrl, download: 'aeries-scores-' + snapshot.saved.slice(0, 10) + '.aeries'});
+          status.after(link);
+          form.hidden = true;
+          link.focus();
+        } catch (error) {
+          if (!run.signal.aborted) {
+            status.textContent = error instanceof TypeError ? 'Aeries could not be reached. Check the connection and try again.' : error.message;
+            fields.disabled = false;
+            first.focus();
+          }
+        } finally {
+          password = '';
+          if (controller === run) controller = null;
+        }
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      first.focus();
+    }
+
+    function refresh() {
+      const host = db.settings.enabled && document.querySelector('select[id$="_dlGN"],.classSummaryContainer,#classSummaryContainer,.classesSection,.GradebookDetailsTable');
+      if (!host) { entry?.remove(); entry = null; if (dialog) close(); return; }
+      if (entry?.isConnected) return;
+      entry = button('Save all scores locally', open);
+      entry.setAttribute('data-ap-owned', 'offline-entry');
+      entry.style.cssText = 'display:block;margin:8px 0;padding:7px 12px;font:inherit;font-weight:600;color:#164268;background:#fff;border:1px solid #97adc5;border-radius:5px;cursor:pointer';
+      const target = host.closest('table') || host;
+      target.before(entry);
+    }
+
+    return {refresh, close};
+  }
 })();

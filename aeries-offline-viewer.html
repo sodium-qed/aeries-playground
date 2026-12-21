@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-31fl26mw4926jAC91J1SCin/+eG4LTms/Ouace4fxmk='; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline Gradebook · Aeries Playground</title>
+<style>
+:root {color-scheme:light; font:16px/1.5 Inter,"Segoe UI",Arial,sans-serif; color:#182f45; background:#f2f5f8}
+* {box-sizing:border-box} body {margin:0} [hidden] {display:none!important}
+header {background:#173d63;color:white;border-bottom:4px solid #58adbf}
+.bar {max-width:1100px;margin:auto;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+header p {margin:0;font-weight:700;letter-spacing:.01em} header small {display:block;color:#d9e8f3}
+main {max-width:1100px;margin:28px auto;padding:0 22px}
+h1,h2,h3 {line-height:1.23;margin:0 0 .6em} h1 {font-size:clamp(1.55rem,4vw,2.15rem)} h2 {font-size:1.2rem}
+p {margin:.5rem 0 1rem} .muted, time {color:#4b6173}
+.panel {background:#fff;border:1px solid #cfdae3;border-radius:9px;padding:clamp(16px,3vw,28px);margin:16px 0}
+#gate {max-width:34rem;margin:clamp(2rem,8vh,6rem) auto}
+label {display:block;font-weight:600;margin:1.25rem 0 .35rem}
+input {font:inherit;display:block;width:100%;padding:.55rem;border:1px solid #96adbd;background:white;color:inherit;border-radius:5px}
+button {font:inherit;cursor:pointer;border:1px solid #8fa9bc;border-radius:5px;padding:.5rem .9rem;background:white;color:#17456b;font-weight:600}
+button:disabled {cursor:wait;opacity:.65} :focus-visible {outline:3px solid #ba691b;outline-offset:3px}
+#unlock {margin-top:1.25rem;color:white;background:#195686;border-color:#195686}
+#feedback {margin:1rem 0 0;color:#81381f} #feedback:empty {display:none}
+#courses {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px}
+.course {background:white;border:1px solid #c7d7e3;border-top:3px solid #4d92b1;border-radius:6px;text-align:left;padding:16px}
+.course:hover {background:#f8fcff;border-color:#437c9e}
+.course strong,.course span {display:block} .course span {font-weight:400;color:#4b6173;font-size:.92rem}
+.summary-only {border-top-color:#b38a55}
+.course b {display:block;color:#164b73;margin:.7rem 0;font-size:1.35rem}
+#missing {border-left:4px solid #b87624;background:#fff7e8;padding:12px 16px}
+#back {margin:0 0 1rem} .table-wrap {overflow:auto}
+table {width:100%;border-collapse:collapse;font-size:.93rem}
+th,td {text-align:left;border-bottom:1px solid #dbe4ec;padding:.55rem .65rem;vertical-align:top}
+th {background:#edf4f8;color:#254661;white-space:nowrap}
+tbody tr:last-child td {border-bottom:0} td {overflow-wrap:anywhere} td:first-child {font-weight:600}
+.pager {display:flex;align-items:center;gap:.6rem;margin-top:1rem;flex-wrap:wrap}
+@media(max-width:560px){main,.bar{padding-left:12px;padding-right:12px}.panel{padding:16px}td,th{padding:.4rem .5rem}}
+</style>
+</head>
+<body>
+<header><div class="bar"><div><p>Aeries Playground</p><small>Offline gradebook</small></div><button type="button" id="lock" hidden>Lock gradebook</button></div></header>
+<main>
+<section class="panel" id="gate" aria-labelledby="gate-title">
+<h1 id="gate-title">Open a saved gradebook</h1>
+<p class="muted">Choose the encrypted backup you saved in Playground. Enter its backup password to view the scores on this device.</p>
+<form id="open-form" autocomplete="off">
+<label for="archive">Encrypted score file</label><input type="file" id="archive" accept=".aeries,application/octet-stream" required>
+<label for="password">Backup password</label><input type="password" id="password" autocomplete="off" required>
+<button id="unlock" type="submit">Open gradebook</button>
+</form><p id="feedback" role="status" aria-live="polite"></p>
+</section>
+<section id="gradebook" hidden>
+<p id="stamp" class="muted"></p><p id="missing" hidden></p>
+<section id="dashboard"><h1 tabindex="-1">Grades</h1><div id="courses"></div></section>
+<section id="details" hidden><button type="button" id="back">All courses</button>
+<h1 id="course-title" tabindex="-1"></h1><p id="grade-line" class="muted"></p>
+<section class="panel"><h2>Category totals</h2><div id="totals"></div></section>
+<section class="panel"><h2>Assignments</h2><div id="assignments"></div><div id="pages" class="pager"></div></section>
+</section></section>
+</main>
+<script>
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const maxBytes = 24 * 1024 * 1024, idle = 10 * 60000, pageSize = 100;
+  const assignmentColumns = [
+    ['number', '#'], ['name', 'Assignment'], ['category', 'Category'], ['assigned', 'Assigned'],
+    ['due', 'Due'], ['score', 'Score'], ['grade', 'Grade'], ['complete', 'Complete'], ['graded', 'Grading complete']
+  ];
+  const totalColumns = [['name', 'Category'], ['weight', 'Weight'], ['earned', 'Earned'],
+    ['possible', 'Possible'], ['grade', 'Grade'], ['mark', 'Mark']];
+  let snapshot, timer, deadline, attempt = 0, lastCourse = 0;
+
+  function node(tag, value) {
+    const element = document.createElement(tag);
+    if (value !== undefined) element.textContent = value;
+    return element;
+  }
+
+  function validRows(rows, columns) {
+    return Array.isArray(rows) && rows.every(row => row && columns.every(([key]) => typeof row[key] === 'string'));
+  }
+
+  function validate(data) {
+    const course = c => c && typeof c.title === 'string' && typeof c.term === 'string' &&
+      typeof c.dashboardMark === 'string' && typeof c.dashboardGrade === 'string';
+    if (data?.version !== 1 || typeof data.saved !== 'string' || !Number.isFinite(Date.parse(data.saved)) ||
+        !Array.isArray(data.courses) ||
+        !data.courses.every(c => course(c) && validRows(c.assignments, assignmentColumns) && validRows(c.totals, totalColumns)) ||
+        !Array.isArray(data.unavailable) || !data.unavailable.every(course) ||
+        !data.courses.length && !data.unavailable.some(c => c.dashboardGrade || c.dashboardMark)) throw new Error('Invalid backup');
+    return data;
+  }
+
+  async function decrypt(buffer, password) {
+    if (buffer.byteLength < 52 || buffer.byteLength > maxBytes) throw new Error('Invalid file size');
+    const header = new Uint8Array(buffer, 0, 36);
+    if (new TextDecoder().decode(header.subarray(0, 8)) !== 'APGS0001') throw new Error('Unknown format');
+    const phrase = new TextEncoder().encode(password);
+    let plaintext;
+    try {
+      const material = await crypto.subtle.importKey('raw', phrase, 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey({name:'PBKDF2', hash:'SHA-256', iterations:600000, salt:header.subarray(8, 24)},
+        material, {name:'AES-GCM', length:256}, false, ['decrypt']);
+      plaintext = new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv:header.subarray(24),
+        additionalData:header, tagLength:128}, key, new Uint8Array(buffer, 36)));
+      return validate(JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(plaintext)));
+    } finally { phrase.fill(0); plaintext?.fill(0); }
+  }
+
+  function lock(message = '') {
+    attempt++;
+    clearTimeout(timer);
+    snapshot = null;
+    for (const id of ['courses','assignments','totals','pages','course-title','grade-line','stamp','missing']) $(id).replaceChildren();
+    $('open-form').reset();
+    $('gradebook').hidden = $('lock').hidden = $('details').hidden = true;
+    $('dashboard').hidden = $('gate').hidden = false;
+    $('unlock').disabled = false;
+    $('feedback').textContent = message;
+  }
+
+  function touch() {
+    if (!snapshot) return;
+    if (Date.now() >= deadline) { lock('The gradebook locked after 10 minutes of inactivity.'); return; }
+    deadline = Date.now() + idle;
+    clearTimeout(timer);
+    timer = setTimeout(() => lock('The gradebook locked after 10 minutes of inactivity.'), idle);
+  }
+
+  function table(container, rows, columns, empty) {
+    container.replaceChildren();
+    if (!rows.length) { container.append(node('p', empty)); return; }
+    const wrap = node('div'), element = node('table');
+    wrap.className = 'table-wrap';
+    const head = element.createTHead().insertRow(), body = element.createTBody();
+    for (const [,label] of columns) {
+      const th = node('th', label); th.scope = 'col'; head.append(th);
+    }
+    for (const row of rows) {
+      const tr = body.insertRow();
+      for (const [key] of columns) tr.insertCell().textContent = row[key] || '—';
+    }
+    wrap.append(element); container.append(wrap);
+  }
+
+  function grade(course) {
+    const total = course.totals?.find(row => /^totals?$/i.test(row.name));
+    const value = total?.grade || course.dashboardGrade, mark = total?.mark || course.dashboardMark;
+    if (mark && value.startsWith(mark + ' ')) return value;
+    return [mark, value].filter(Boolean).join(' · ') || 'Grade unavailable';
+  }
+
+  function showAssignments(course, start = 0) {
+    const rows = course.assignments;
+    const columns = assignmentColumns.filter(([key]) =>
+      ['name','category','score'].includes(key) || rows.some(row => row[key]));
+    table($('assignments'), rows.slice(start, start + pageSize), columns, 'No assignments were listed.');
+    const pages = $('pages');
+    pages.replaceChildren();
+    if (rows.length <= pageSize) return;
+    for (const [label, offset] of [['Previous', -pageSize], ['Next', pageSize]]) {
+      const to = start + offset, control = node('button', label);
+      control.disabled = to < 0 || to >= rows.length;
+      control.onclick = () => { showAssignments(course, to); $('assignments').scrollIntoView(); };
+      pages.append(control);
+    }
+    pages.append(node('span', (start + 1) + '–' + Math.min(start + pageSize, rows.length) + ' of ' + rows.length));
+  }
+
+  function showCourse(index) {
+    lastCourse = index;
+    const course = snapshot.courses[index];
+    $('dashboard').hidden = true; $('details').hidden = false;
+    $('course-title').textContent = course.title;
+    $('grade-line').textContent = 'Posted grade · ' + grade(course);
+    const columns = totalColumns.filter(([key]) => key === 'name' || course.totals.some(row => row[key]));
+    table($('totals'), course.totals, columns, 'Aeries supplied no category totals.');
+    showAssignments(course);
+    $('course-title').focus();
+  }
+
+  function showDashboard() {
+    $('dashboard').hidden = false; $('details').hidden = true;
+    const cards = $('courses');
+    cards.replaceChildren();
+    snapshot.courses.forEach((course, index) => {
+      const card = node('button');
+      card.className = 'course';
+      card.append(node('strong', course.title), node('b', grade(course)),
+        node('span', course.assignments.length + (course.assignments.length === 1 ? ' assignment' : ' assignments')));
+      card.onclick = () => showCourse(index);
+      cards.append(card);
+    });
+    for (const course of snapshot.unavailable) {
+      const card = node('div'); card.className = 'course summary-only';
+      card.append(node('strong', course.title), node('b', grade(course)), node('span', 'Assignment details unavailable'));
+      cards.append(card);
+    }
+  }
+
+  $('back').onclick = () => { showDashboard(); $('courses').children[lastCourse]?.focus(); };
+  $('lock').onclick = () => { lock('Gradebook locked.'); $('archive').focus(); };
+  $('archive').onchange = () => { attempt++; $('unlock').disabled = false; $('password').value = ''; $('feedback').textContent = ''; };
+  $('open-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if ($('unlock').disabled) return;
+    const file = $('archive').files[0];
+    if (!file || !$('password').value) return;
+    if (!globalThis.crypto?.subtle) { $('feedback').textContent = 'Open this viewer as a local file in a browser with Web Crypto support.'; return; }
+    if (file.size < 52 || file.size > maxBytes) { $('feedback').textContent = 'Choose a supported .aeries backup of up to 24 MiB.'; return; }
+    const run = ++attempt;
+    let password = $('password').value;
+    $('password').value = '';
+    $('unlock').disabled = true;
+    $('feedback').textContent = 'Unlocking…';
+    try {
+      const data = await decrypt(await file.arrayBuffer(), password);
+      if (run !== attempt) return;
+      snapshot = data;
+      $('open-form').reset();
+      $('stamp').textContent = 'Saved ' + new Date(data.saved).toLocaleString() + ' · Read-only snapshot';
+      $('missing').hidden = !data.unavailable.length;
+      if (data.unavailable.length) $('missing').textContent = 'Partial backup. Unavailable gradebooks: ' + data.unavailable.map(c => c.title).join(', ') + '.';
+      $('gate').hidden = true; $('gradebook').hidden = $('lock').hidden = false;
+      showDashboard();
+      $('dashboard').querySelector('h1').focus();
+      deadline = Date.now() + idle;
+      touch();
+    } catch {
+      if (run === attempt) { $('feedback').textContent = 'Incorrect backup password or damaged file.'; $('password').focus(); }
+    } finally { password = ''; if (run === attempt) $('unlock').disabled = false; }
+  });
+  for (const name of ['pointerdown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(name, touch, {passive:true});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && snapshot && Date.now() >= deadline) lock('Gradebook locked.'); });
+  window.addEventListener('pagehide', () => lock());
+})();
+</script>
+</body>
+</html>
