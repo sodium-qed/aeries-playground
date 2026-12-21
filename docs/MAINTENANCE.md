@@ -1,6 +1,6 @@
 # Maintenance and release status
 
-> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [December 6 v3.1.4 prerelease schedule](RELEASE-SCHEDULE.md#december-6-maintenance-prerelease)
+> **Downloads** · [Stable v3.0.0](https://github.com/sodium-qed/aeries-playground/releases/latest) · [v3.1.3 Grade Lab prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.3) · [v3.1.4 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.1.4) · [Download userscript](https://github.com/sodium-qed/aeries-playground/releases/download/v3.1.4/aeries-playground.user.js)
 
 The [3.1.1 publication record](RELEASE-SCHEDULE.md) links the verified bonus-band asset, merge, and publication checks. The original publication run is the recovery point for that release. Live Aeries and userscript-manager behavior was not tested.
 
@@ -70,6 +70,6 @@ During the earlier documentation phase, six parallel reviewers reread the curren
 
 ## Publication safeguards
 
-Pushes and pull requests run repository checks. The legacy stable-release workflow accepts only a manual trigger and is kept disabled under the [prerelease policy](RELEASE-SCHEDULE.md). The [v3.1.4 notes](RELEASE-3.1.4.md) describe the December maintenance release. At publication, verify the tag's commit and compare the attached userscript with the candidate by size and SHA-256.
+Pushes and pull requests run repository checks. The legacy stable-release workflow accepts only a manual trigger and is kept disabled under the [prerelease policy](RELEASE-SCHEDULE.md). The [v3.1.4 notes](RELEASE-3.1.4.md) describe the December maintenance release. The [publication record](RELEASE-SCHEDULE.md#december-6-maintenance-prerelease) lists the verified tag and userscript digest.
 
 The complete tests and remaining limitations are recorded in [the audit](AUDIT-3.0.0.md). They are not a guarantee of zero bugs, live-browser compatibility, security certification, or legal determination.
