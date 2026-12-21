@@ -15,10 +15,12 @@ Save a fresh backup to capture later grades. Each file is a snapshot from the da
 
 1. Open the saved `aeries-offline-viewer.html` in an up-to-date desktop browser.
 2. Select your `.aeries` file, enter its backup password, and choose **Open gradebook**. Both files work together without an Aeries session or an internet connection.
-3. Select a course to see its posted assignments and category totals. The dashboard shows the reported overall grade when available. Blank scores, zeroes, excluded scores, and four-point grades retain their posted display. A category total can include points from an assignment the portal did not list.
+3. Open a course from **Student Dashboard → Class Summary**, or use **Grades → Gradebook** in the sidebar to switch between **Card View** and **Table View**. In **Gradebook Details**, use the course picker or arrows to switch classes. The **Totals** link jumps to the reported category totals. Blank scores, zeroes, excluded scores, and four-point grades keep their posted display.
 4. Choose **Lock gradebook** when finished. The viewer also locks after ten minutes of inactivity or when you leave the page. Reopening requires the file and password again.
 
-The viewer is an independent, read-only gradebook. It can display the courses and terms Aeries made available during the export. It cannot fill in a missed course or show later changes while offline.
+The dashboard includes Playground's GPA panel, grade colors and progress bars. The assignment page runs the same Grade Lab, category filter and weight map as the userscript. Choose **Start grade testing** to try a score or **Add hypothetical assignment** to test new work. Switching between card and table views keeps the current scenario. **S** or **Playground settings** opens the regular settings panel. Scenarios and viewer settings last only for the unlocked session. Opening the file again restores the saved scores.
+
+New backups include available portal colors, spacing and typography, plus Playground display preferences such as course nicknames, grade bands and GPA weighting. Older backups use the default appearance. The viewer reconstructs the grade screens from the saved scores and terms. Online account pages and later grade changes require the student portal.
 
 ## What the file protects
 

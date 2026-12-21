@@ -27,6 +27,8 @@ Open **Settings** with **S** outside editable controls, or use the userscript ma
 
 ## Offline score backups in v3.2.0
 
+The viewer decrypts the chosen file in the opening page, then passes the score data to an isolated local frame containing the packaged gradebook interface and Playground code. The frame has an opaque origin and runs without access to portal credentials or persistent storage. It builds grade displays from text fields. Locking removes the frame, its grade simulations and its in-memory settings. The archive can include selected display preferences and numeric layout measurements. The exporter excludes account profile names, page HTML, executable portal code and private comments.
+
 Preparing a backup asks for a separate encryption password and makes same-origin GET requests to course gradebooks offered through the signed-in student portal. The browser supplies the existing session. The exporter checks the student identity and selected course before copying posted assignment fields and category totals. Student identity values stay in memory. The backup password, archive and score contents are never sent to a server by this feature.
 
 The exporter uses Web Crypto PBKDF2-HMAC-SHA-256 with 600,000 iterations and a new 16-byte random salt per file to derive a non-extractable AES-256-GCM key. Each file uses a fresh 12-byte IV and a 128-bit authentication tag. The version, salt and IV form the authenticated header. The viewer authenticates the file before parsing or displaying its data. Its content security policy blocks network access. Closing or locking the viewer clears the displayed scores. [Offline backup guide](docs/OFFLINE-SCORES.md)
