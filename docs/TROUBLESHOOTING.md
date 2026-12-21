@@ -44,6 +44,7 @@ Playground checks the posted baseline before presenting a complete estimate. Rea
 | --- | --- |
 | **Waiting for the selected gradebook or filter to finish loading…** | Aeries has changed the selector/filter but the old rows remain. Wait for the load; reload if it stalls. The script will not reuse those rows for the new selection. |
 | Category totals are required | Confirm category totals are displayed in a recognized gradebook. A list of assignments alone is insufficient. |
+| **Unlisted points** appear in Grade Lab (v3.1.5 candidate) | The category summary includes points beyond the listed scores. Playground shows their combined earned and possible points and keeps them in projections. When an assignment becomes visible, the balance updates. [Worked example](CALCULATIONS.md#unlisted-category-points-in-the-v315-candidate) |
 | Assignment totals/averages do not match | Check that the full selected grading period has loaded. Missing, skipped, or unsupported rows can cause the mismatch. |
 | Calculated grade does not match the displayed grade | Review category weights, score limits, and supported grading rules. Do not adjust scores merely to force agreement. |
 | No graded assignments yet | Ordinary impacts/current-counted weights need a counted grade. An entirely ungraded course can permit first-score testing or a weight preview only when its separate empty-baseline checks pass. |

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aeries Playground
 // @namespace    local.aeries-playground
-// @version      3.1.4
+// @version      3.1.5
 // @description  Aeries grade tools, a configurable purple bonus grade band, saved and temporary /4 assignment weights, native regression forecasts, validated fractional-score recovery and conservative rounding-aware targets, an assignment weight map with an optional ungraded-work preview, compact linked score testing with live grade impact, hypothetical ranges, weighted and unweighted letter-based GPA or a color-coded overall average, a next-class countdown that continues after school using mvhs.io with seconds cross-checked against bell.plus, and optional looping KBAR music (P).
 // @match        https://mvla.aeries.net/student/*
 // @run-at       document-idle
@@ -19,6 +19,9 @@
 // ==/UserScript==
 
 /*
+ * 3.1.5 prerelease: Carry unlisted category points from the posted summary
+ * into Grade Lab projections. Individual hidden assignments stay unknown.
+ *
  * 3.1.2 prerelease: Add personal assignment comments to the grade testing lab.
  * The manager saves the entered text by profile, school year, course and
  * assignment number. Playground displays it beside posted feedback locally.
@@ -821,24 +824,45 @@ const GradeMath = (() => {
       totalPossible += row.countedPossible;
       usedCount += 1;
     }
+    // These are already-effective point totals. Assignment caps, replacements
+    // and multipliers apply only to the individual rows above.
+    const balances = rules.categoryBalances ?? [];
+    if (!Array.isArray(balances)) return emptyResult('Unlisted category points must be a list.');
+    const balanceNames = new Set();
+    for (const balance of balances) {
+      if (!balance || typeof balance.name !== 'string' || !balance.name.trim() || balanceNames.has(balance.name)
+        || !Number.isFinite(balance.earned) || balance.earned < 0 || !Number.isFinite(balance.possible) || balance.possible < 0) {
+        return emptyResult('Unlisted category points are invalid.');
+      }
+      balanceNames.add(balance.name);
+      const category = categoryMap.get(balance.name) || {name: balance.name, earned: 0, possible: 0, percent: null, weight: null};
+      category.earned += balance.earned;
+      category.possible += balance.possible;
+      totalEarned += balance.earned;
+      totalPossible += balance.possible;
+      categoryMap.set(category.name, category);
+    }
     if (![totalEarned, totalPossible].every(Number.isFinite)) {
       return emptyResult('These scores are too large to calculate reliably.');
     }
     const categories = [...categoryMap.values()];
     let weightTotal = 0;
     for (const category of categories) {
-      category.percent = category.earned / category.possible * 100;
+      category.percent = category.possible > 0 ? category.earned / category.possible * 100 : null;
       if (mode === 'weighted') {
         category.weight = Object.prototype.hasOwnProperty.call(weights, category.name)
           ? parseNumber(weights[category.name]) : null;
         if (category.weight === null || category.weight < 0) {
           return emptyResult(`Set a nonnegative weight for active category "${category.name}".`);
         }
+        if (category.percent === null && category.weight > 0) {
+          return emptyResult(`"${category.name}" has unlisted earned points but no possible points in this scenario.`);
+        }
         weightTotal += category.weight;
       }
     }
     let value = null;
-    if (usedCount > 0) {
+    if (totalPossible > 0) {
       if (mode === 'points') value = totalEarned / totalPossible * 100;
       else if (Number.isFinite(weightTotal)) {
         // A zero-weight category still has point totals to reconcile with
@@ -847,7 +871,7 @@ const GradeMath = (() => {
         if (weightTotal > 0) value = categories.reduce((sum, category) => sum + category.percent * (category.weight / weightTotal), 0);
       } else return emptyResult('These category weights are too large to calculate reliably.');
     }
-    if (categories.some(category => !Number.isFinite(category.percent)) ||
+    if (categories.some(category => category.percent !== null && !Number.isFinite(category.percent)) ||
       (value !== null && !Number.isFinite(value))) {
       return emptyResult('These scores are too large to calculate reliably.');
     }
@@ -1011,24 +1035,25 @@ const GradeMath = (() => {
 
   // Native-page rounding bounds describe uncertain displayed scores, never
   // invented hidden values. Edited scenario scores deliberately omit bounds.
+  function validPointBounds(bounds) {
+    return Array.isArray(bounds) && bounds.length === 2 && bounds.every(Number.isFinite)
+      && bounds[0] >= 0 && bounds[0] <= bounds[1];
+  }
   function roundingEndpoint(assignments, endpoint = 'low') {
     return assignments.map(a => {
-      const b=a.pointBounds;
-      if(!a.included || a.earned===null || !Array.isArray(b) || b.length!==2
-        || !b.every(Number.isFinite) || b[0]<0 || b[0]>b[1])return {...a};
-      return {...a,earned:b[endpoint==='high'?1:0]};
+      if(!a.included || a.earned===null || !validPointBounds(a.pointBounds))return {...a};
+      return {...a,earned:a.pointBounds[endpoint==='high'?1:0]};
     });
   }
+  const pointTolerance = 0.011;
   function displayTolerance(decimals) {
     const places=decimals===undefined?2:decimals;
-    return Number.isInteger(places)&&places>=0?Math.max(0.011,0.5*10**-places+1e-9):null;
+    return Number.isInteger(places)&&places>=0?Math.max(pointTolerance,0.5*10**-places+1e-9):null;
   }
   function reconcileDisplayRounding(assignments,rules,posted) {
     if(rules.averageMaximum || !Array.isArray(posted.categories) || !posted.categories.length)return null;
     // Invalid supplied metadata cannot widen an otherwise rejected baseline.
-    if(assignments.some(a=>a.pointBounds!==undefined && (!Array.isArray(a.pointBounds) || a.pointBounds.length!==2
-      || !a.pointBounds.every(Number.isFinite) || a.pointBounds[0]<0 || !Number.isFinite(a.earned)
-      || a.pointBounds[0]>a.pointBounds[1])))return null;
+    if(assignments.some(a=>a.pointBounds!==undefined && (!Number.isFinite(a.earned) || !validPointBounds(a.pointBounds))))return null;
     const lowRows=roundingEndpoint(assignments),highRows=roundingEndpoint(assignments,'high');
     const count=assignments.filter((a,i)=>a.earned!==lowRows[i].earned || a.earned!==highRows[i].earned).length;
     if(!count)return null;
@@ -1042,8 +1067,8 @@ const GradeMath = (() => {
       seen.add(category.name);
       const l=lower.get(category.name),h=upper.get(category.name);
       // Display uncertainty never explains missing assignments/denominators.
-      if(!Number.isFinite(category.possible) || Math.abs((l?.possible??0)-category.possible)>0.011
-        || Math.abs((h?.possible??0)-category.possible)>0.011)return null;
+      if(!Number.isFinite(category.possible) || Math.abs((l?.possible??0)-category.possible)>pointTolerance
+        || Math.abs((h?.possible??0)-category.possible)>pointTolerance)return null;
       const places=category.earnedDecimals===undefined?2:category.earnedDecimals;
       if(!Number.isInteger(places) || places<0)return null;
       const tolerance=0.5*10**-Math.max(2,places)+1e-9;
@@ -1067,34 +1092,41 @@ const GradeMath = (() => {
     return {count,lowValue:low.value,highValue:high.value};
   }
 
-  function fromAeries(assignments, rules, options = {}) {
+  function checkAeriesTotals(assignments, rules, options = {}) {
     const fail=error=>({model:null,result:null,error});
     if(!Array.isArray(assignments))return fail('Assignments must be a list.');
     if(assignments.some(a=>!a || typeof a!=='object' || Array.isArray(a)))return fail('Each assignment must be an object.');
     if(!options || typeof options!=='object' || Array.isArray(options))return fail('Reconciliation options must be an object.');
     if(options.partial)return fail('Show all assignments to calculate impacts; the missing-only filter is on.');
-    if(!rules || typeof rules!=='object' || Array.isArray(rules) || !Array.isArray(rules.categories) || !rules.categories.length)return fail('Impact estimates need the category totals shown by Aeries.');
+    if(!rules || typeof rules!=='object' || Array.isArray(rules) || !Array.isArray(rules.categories) || !rules.categories.length)return fail('Impact estimates need the category totals shown by Aeries. An overall grade alone cannot identify unlisted points.');
     const averageMaximum=rules.averageMaximum==null?null:parseNumber(rules.averageMaximum);
     if(rules.averageMaximum!=null && (averageMaximum===null || averageMaximum<=0))return fail('Enter a positive average-scale maximum.');
     const model={assignments:assignments.map(a=>({id:a.id,name:a.name,category:a.category,earned:a.earned,possible:a.possible,included:a.included,multiplier:a.multiplier===undefined?1:a.multiplier,pointBounds:a.pointBounds})),
       rules:{mode:rules.mode,weights:{...rules.weights},averageMaximum,scoreFloor:rules.scoreFloor??null,scoreCeiling:rules.scoreCeiling??null,replacements:rules.replacements===undefined?[]:rules.replacements,
-        rounding:rules.rounding,roundingDecimals:rules.roundingDecimals},
+        rounding:rules.rounding,roundingDecimals:rules.roundingDecimals,
+        ...(rules.categoryBalances ? {categoryBalances:rules.categoryBalances} : {})},
       confirmed:true,source:'aeries',updatedAt:null};
     const result=calculate(model.assignments,model.rules);
     if(result.error)return fail(result.error);
-    if(result.value===null&&!options.allowEmpty)return fail(result.usedCount>0&&model.rules.mode==='weighted'
-      ?'Only 0% categories have graded assignments. There is no counted grade yet.'
-      :'No graded assignments yet; impacts appear when scores are posted.');
+    if(result.value===null&&!options.allowEmpty){
+      if(result.totalPossible>0&&model.rules.mode==='weighted')return fail('Only 0% categories have graded assignments. There is no counted grade yet.');
+      if(rules.official>0 || rules.categories.some(c=>c?.possible>0 || c?.earned>0))
+        return fail('Aeries reports graded work outside the counted rows. Check the category point totals for unlisted work.');
+      return fail('No graded assignments yet; impacts appear when scores are posted.');
+    }
     const actual=new Map(result.categories.map(c=>[c.name,c]));
-    const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=0.011;
+    const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=pointTolerance;
     // Retain the existing hundredth-scale allowance while respecting coarser
     // labels. Invalid precision metadata must never turn a comparison into NaN.
     const mismatch=error=>{
       const rounding=reconcileDisplayRounding(model.assignments,model.rules,rules);
       return rounding?{model,result,error:null,rounding}:fail(error);
     };
+    const reportedNames=new Set();
     for(const reported of rules.categories){
       if(!reported || typeof reported!=='object' || Array.isArray(reported))return fail('Aeries category totals are not readable yet.');
+      if(typeof reported.name!=='string' || !reported.name.trim() || reportedNames.has(reported.name))return fail('Aeries category totals are missing a name or contain a duplicate category.');
+      reportedNames.add(reported.name);
       const seen=actual.get(reported.name);
       if(averageMaximum!==null && reported.unit==='average'){
         if(options.allowEmpty && result.value===null && !seen && reported.grade===null)continue;
@@ -1104,7 +1136,7 @@ const GradeMath = (() => {
         const tolerance=displayTolerance(reported.decimals);
         if(!Number.isFinite(reported.grade) || !Number.isFinite(average) || tolerance===null || Math.abs(average-reported.grade)>tolerance)
           return fail('Assignment averages do not match Aeries yet. Show all assignments for this grading period.');
-      }else if(!close(seen?.earned??0,reported.earned) || !close(seen?.possible??0,reported.possible))return mismatch('Assignment totals do not match Aeries yet. Show all assignments for this grading period; impacts will appear when the totals agree.');
+      }else if(!close(seen?.earned??0,reported.earned) || !close(seen?.possible??0,reported.possible))return mismatch('Assignment totals do not match Aeries. Hidden work or grading adjustments may be involved. Check the full grading period and its category point totals.');
       actual.delete(reported.name);
     }
     if(actual.size)return fail('Some assignment categories are missing from the Aeries totals.');
@@ -1118,8 +1150,59 @@ const GradeMath = (() => {
     if(rounded===null)return fail('Choose a valid rounding rule and its decimal places.');
     const displayedValue=averageMaximum!==null && rules.officialUnit==='average'?rounded*averageMaximum/100:rounded;
     const officialTolerance=displayTolerance(rules.officialDecimals);
-    if(!Number.isFinite(rules.official) || !Number.isFinite(displayedValue) || officialTolerance===null || Math.abs(displayedValue-rules.official)>officialTolerance)return mismatch('The calculated grade does not match the displayed Aeries grade. This class may use additional grading rules.');
+    if(!Number.isFinite(rules.official) || !Number.isFinite(displayedValue) || officialTolerance===null || Math.abs(displayedValue-rules.official)>officialTolerance)return mismatch('The calculated grade does not match the displayed Aeries grade. Unlisted points or additional grading rules may affect this grade.');
     return {model,result,error:null};
+  }
+
+  function fromAeries(assignments, rules, options = {}) {
+    const visible = checkAeriesTotals(assignments, rules, options);
+    if (!visible.error || !options?.includeUnlisted || options.partial || rules?.averageMaximum != null
+      || rules?.officialUnit !== 'percent' || !Number.isFinite(rules.official) || rules.categoryBalances?.length
+      || !Array.isArray(rules.categories) || !rules.categories.length || !Array.isArray(assignments)) return visible;
+
+    const baseline = calculate(assignments, rules);
+    if (baseline.error) return visible;
+    const hasBounds = assignments.some(a => a.pointBounds !== undefined);
+    if (hasBounds && assignments.some(a => a.pointBounds !== undefined && (!Number.isFinite(a.earned) || !validPointBounds(a.pointBounds)))) return visible;
+    const counted = new Map(baseline.categories.map(c => [c.name, c]));
+    const balances = [];
+    const names = new Set();
+    // In a second category, a small earned-only difference can still be
+    // explained by rounded visible scores even when a denominator is missing elsewhere.
+    let roundingBounds;
+    for (const category of rules.categories) {
+      if (!category || typeof category.name !== 'string' || !category.name.trim() || names.has(category.name)
+        || !Number.isFinite(category.earned) || category.earned < 0
+        || !Number.isFinite(category.possible) || category.possible < 0) return visible;
+      names.add(category.name);
+      if (category.grade != null) {
+        const tolerance = displayTolerance(category.decimals);
+        const percent = category.possible > 0 ? category.earned / category.possible * 100 : 0;
+        if (category.unit !== 'percent' || !Number.isFinite(category.grade) || tolerance === null
+          || Math.abs(percent - category.grade) > tolerance) return visible;
+      }
+      const subtotal = counted.get(category.name);
+      const earned = category.earned - (subtotal?.earned ?? 0);
+      const possible = category.possible - (subtotal?.possible ?? 0);
+      const samePossible = Math.abs(possible) <= pointTolerance;
+      if (samePossible) {
+        if (Math.abs(earned) <= pointTolerance) continue;
+        if (hasBounds) {
+          roundingBounds ??= ['low', 'high'].map(end => {
+            const endpoint = calculate(roundingEndpoint(assignments, end), rules);
+            return new Map(endpoint.categories.map(c => [c.name, c.earned]));
+          });
+          const [low, high] = roundingBounds.map(bounds => bounds.get(category.name) ?? 0);
+          if (category.earned >= low - 0.005000001 && category.earned <= high + 0.005000001) continue;
+        }
+      }
+      if (earned < -pointTolerance || possible < -pointTolerance) return visible;
+      balances.push({ name:category.name, earned:Math.max(0, earned), possible:samePossible ? 0 : possible });
+    }
+    if (!balances.length || [...counted.keys()].some(name => !names.has(name))) return visible;
+    // Accept the set atomically, only after the independent overall grade and
+    // every category agree. The caller retains the balances for simulations.
+    return checkAeriesTotals(assignments, {...rules, categoryBalances:balances}, options);
   }
   return { calculate, impacts, format, parseNumber, fromAeries, roundPercent, solveTarget, calculateRange, calculateRanges, convertRawScore, roundingEndpoint };
 })();
@@ -1691,11 +1774,12 @@ const GradeDOM = (() => {
   }
   function readAeriesTable(info) {
     const assignments=[],issues=[],doc=info.element.ownerDocument;
+    let unreadableRows=false;
     const rules=readAeriesRules(doc);
     const dueIndex=info.headers.findIndex(h=>/^due date$/i.test(cleanText(h)));
     for(const row of info.element.querySelectorAll('tr.assignment-info')){
       const cells=cellsOf(row),score=row.querySelector('td[id$="_tdScore"]');
-      if(cells.length<4 || !score)continue;
+      if(cells.length<4 || !score){unreadableRows=true;continue;}
       const idCell=cells[0].cloneNode(true);idCell.querySelectorAll('.assignment-details,[data-ap-owned]').forEach(n=>n.remove());
       const number=cleanText(idCell),name=cleanText(cells[1]),category=cleanText(cells[2]);
       const raw=cleanText(score);
@@ -1709,6 +1793,8 @@ const GradeDOM = (() => {
       const possible=rules.averageMaximum??pair?.possible??null;
       // "Grading Complete: No" is not an exclusion: the supplied Totals counts a numeric score on such a row.
       const included=!excluded && earned!==null && possible!==null;
+      const blankScore=/^(?:[-–—]*|n\/a|missing|pending|ungraded|not graded)(?:\s*(?:\/|out of)\s*[\d.,]+)?$/i.test(scoreText);
+      if(!number || !category || (!excluded && !included && !blankScore))unreadableRows=true;
       const cardScore=doc.getElementById(score.id.replace(/_tdScore$/,'_scoreData'))?.querySelector('.ScoreCard');
       const cardRow=cardScore?.closest('tr.CardView');
       const rawScore=readRawScoreMetadata(row,info.headers,cardRow);
@@ -1725,7 +1811,7 @@ const GradeDOM = (() => {
     if(Object.keys(rules.weights).length)issues.push('Category weights were read from Aeries Totals and are used with these rows.');
     if(rules.scoreFloor!==null || rules.scoreCeiling!==null)issues.push(`Aeries assignment score limits detected: ${rules.scoreFloor??'no minimum'}% to ${rules.scoreCeiling??'no maximum'}%. These will apply to hypothetical scores.`);
     if(doc.querySelector('input[id$="_chkMissingAssignmentOnly"]')?.checked)issues.push('Show only missing assignments is enabled. Turn it off and wait for all rows to load before calculating the full gradebook.');
-    return {assignments,issues,rules};
+    return {assignments,issues,rules,unreadableRows};
   }
   return { readCards, listTables, readTable, parseGrade, courseKey, cleanText, currentCourse, readAeriesRules, parseDueDate, isFourPointCourse, assignmentGrade, parseCourseGrade, readRawScoreMetadata, parseRecentData, readEmbeddedScores, restoreEmbeddedPrecision, restoreRowPrecision, attachDisplayBounds };
 })();
@@ -2647,32 +2733,35 @@ const GradeDOM = (() => {
     const parsed=GradeDOM.readTable(info);
     const sourceRows=[...info.element.querySelectorAll('tr.assignment-info')];
     // Compare grading data, not expanded detail text or Playground's labels.
+    const assignmentText=JSON.stringify(parsed.assignments.map(a=>[a.id,a.name,a.category,GradeDOM.cleanText(a.sourceCell),a.rawEarned,a.rawPossible]));
     const sourceText=JSON.stringify([
-      parsed.assignments.map(a=>[a.id,a.name,a.category,GradeDOM.cleanText(a.sourceCell),a.rawEarned,a.rawPossible]),
+      assignmentText,
       [...document.querySelectorAll('tr[id*="DataSummary"][id$="_trSummary"]')].map(GradeDOM.cleanText),
       GradeDOM.cleanText(document.querySelector('[id$="_lblMinMaxLegend"]'))
     ]);
-    const sameSource=nativePageState?.table===info.element && nativePageState.sourceText===sourceText
+    const sameRows=nativePageState?.table===info.element && nativePageState.assignmentText===assignmentText
       && sourceRows.length===nativePageState.sourceRows?.length
       && sourceRows.every((row,index)=>row===nativePageState.sourceRows[index]);
     // ASP.NET updates selectors/filters before replacing the old table. Never
     // attribute those old rows to a new course or treat a filtered list as full.
-    if(sameSource && (nativePageState.key!==key || nativePageState.partial!==partial)){
+    if(sameRows && (sourceRows.length || nativePageState.sourceText===sourceText) && (nativePageState.key!==key || nativePageState.partial!==partial)){
       // Retain the last accepted identity while waiting. Aeries can replace
       // just the rows; returning to the original selection can cancel a load.
       nativePageState.waiting=true;closeGradeLab();annotationSources.clear();clearAnnotations();
       clearWeightMapPage();clearCategorySpotlight();
       showNativeStatus(info,'Waiting for the selected gradebook or filter to finish loading…');return;
     }
-    nativePageState={key,table:info.element,partial,sourceRows,sourceText,waiting:false};
+    nativePageState={key,table:info.element,partial,sourceRows,sourceText,assignmentText,waiting:false};
     if(parsed.rules.averageMaximum)courseFor({key,title:current.title,unit:'average'});
     if(parsed.rules.averageMaximum)applySavedAssignmentWeights(parsed,key);
-    refreshWeightMap(key,current,parsed,{partial});
+    const options={partial,includeUnlisted:!parsed.unreadableRows && sourceRows.length===parsed.assignments.length};
+    const checked=GradeMath.fromAeries(parsed.assignments,parsed.rules,options);
+    if(checked.model?.rules.categoryBalances)parsed.rules.categoryBalances=checked.model.rules.categoryBalances;
+    refreshWeightMap(key,current,parsed,options);
     refreshCategorySpotlight(key,info,parsed);
     // Only the current native gradebook can receive labels or map jumps.
     annotationSources.clear();annotationSources.set(key,parsed.assignments);
-    const checked=GradeMath.fromAeries(parsed.assignments,parsed.rules,{partial});
-    refreshGradeLab(info,key,current,parsed,checked,{partial});
+    refreshGradeLab(info,key,current,parsed,checked,options);
     let impactText='Impact labels off',labelCount=0;
     if(gradeLab?.active){
       labelCount=refreshGradeLabImpacts();
@@ -2687,7 +2776,10 @@ const GradeDOM = (() => {
         labelCount=count;
         impactText=`${count} assignment impact label${count===1?'':'s'} · ${checked.rounding?'estimates; posted scores are rounded':'estimates match Aeries totals'}`;
       }
-    }else clearImpactLabels();
+    }else{
+      clearImpactLabels();
+      if(gradeLab?.baselineError)impactText=gradeLab.baselineError;
+    }
     showNativeStatus(info,`${parsed.assignments.length} assignments read · ${impactText}`);
     return labelCount;
   }
@@ -2925,6 +3017,7 @@ const GradeDOM = (() => {
     if(!gradeLab)return false;
     planningCourse().replacementRules=serializePlanningRules();
     const stored=persist();
+    if(gradeLab.includeUnlisted && gradeLab.baselineError)refreshLabCategoryBalances();
     if(gradeLab.planning)gradeLab.planning.message.textContent=stored?'Replacement rules saved automatically for this course.':storageError;
     return stored;
   }
@@ -2944,6 +3037,7 @@ const GradeDOM = (() => {
     const fields=['mode','weights','scale','averageMaximum','rounding','roundingDecimals','scoreFloor','scoreCeiling'];
     const policy=saved?Object.fromEntries(fields.filter(key=>Object.hasOwn(saved,key)).map(key=>[key,saved[key]])):{};
     const rules={...gradeLab.parsed.rules,...policy};
+    if(gradeLab.categoryBalances)rules.categoryBalances=gradeLab.categoryBalances;
     rules.replacements=resolvePlanningRules(assignments).rules;
     return rules;
   }
@@ -2967,10 +3061,40 @@ const GradeDOM = (() => {
     if(p===null)return '—';
     return fmt(rules.averageMaximum?p*rules.averageMaximum/100:p)+(rules.averageMaximum?' / '+fmt(rules.averageMaximum):'%');
   }
+  function refreshLabCategoryBalances(){
+    const {toolbar,parsed:posted,postedCheck,partial}=gradeLab;
+    gradeLab.categoryBalances=posted.rules.categoryBalances;
+    gradeLab.baselineError=labBaselineError(posted,postedCheck,partial);
+    gradeLab.rounding=postedCheck.rounding??null;
+    // A saved teacher policy can explain part or all of a native difference.
+    // Anchor it to posted rows, never to the scores currently being tested.
+    if(gradeLab.includeUnlisted && !partial && (gradeLab.baselineError || gradeLab.categoryBalances?.length)
+      && (planningCourse().gradingRules || gradeLab.replacementDraft.length)){
+      const configured=planningRules(posted.assignments);
+      delete configured.categoryBalances;
+      const checked=GradeMath.fromAeries(posted.assignments,configured,{includeUnlisted:true});
+      if(!checked.error){
+        gradeLab.categoryBalances=checked.model.rules.categoryBalances || [];
+        gradeLab.baselineError='';gradeLab.rounding=checked.rounding??null;
+      }
+    }
+    const precision=toolbar.querySelector('.ap-lab-precision-note');
+    precision.hidden=!gradeLab.rounding;
+    toolbar.querySelector('.ap-unlisted-points')?.remove();
+    const balances=gradeLab.categoryBalances;
+    if(balances?.length){
+      const section=el('section',null,{class:'ap-unlisted-points','aria-label':'Unlisted category points'});
+      section.append(el('h3','Unlisted points'),note('Aeries includes these points in its category totals. They may come from hidden assignments or grading adjustments. Grade Lab holds them fixed in this scenario.'));
+      const list=el('ul');
+      for(const balance of balances)list.append(el('li',`${balance.name} · ${fmt(balance.earned)} earned / ${fmt(balance.possible)} possible`));
+      section.append(list);precision.after(section);
+    }
+  }
   function initPlanningUI(){
     const toolbar=gradeLab.toolbar;
     gradeLab.referenceBindings=new WeakMap();
     gradeLab.replacementDraft=clone(planningCourse().replacementRules||[]);
+    refreshLabCategoryBalances();
     const profileBody=el('div',null,{id:'ap-profile-body',class:'ap-plan-section'});profileBody.hidden=true;
     const explainBody=el('div',null,{id:'ap-explain-body',class:'ap-plan-section'});explainBody.hidden=true;
     const profileButton=button('Course grading profile',()=>{profileBody.hidden=!profileBody.hidden;profileButton.setAttribute('aria-expanded',String(!profileBody.hidden));});
@@ -2978,7 +3102,10 @@ const GradeDOM = (() => {
     const explainButton=button('Explain my grade',()=>{explainBody.hidden=!explainBody.hidden;explainButton.setAttribute('aria-expanded',String(!explainBody.hidden));renderGradeExplanation();});
     explainButton.id='ap-explain-open';explainButton.setAttribute('aria-expanded','false');explainButton.setAttribute('aria-controls','ap-explain-body');
     toolbar.querySelector('.ap-lab-actions').append(profileButton,explainButton);
-    buildGradingProfileUI(profileBody,()=>{renderGradeLabResult();refreshPlanningUI();renderGradeExplanation();});
+    buildGradingProfileUI(profileBody,()=>{
+      if(!gradeLab.active || gradeLab.baselineError)refreshLabCategoryBalances();
+      renderGradeLabResult();refreshPlanningUI();renderGradeExplanation();
+    });
     const tools=el('div',null,{id:'ap-lab-tools'});tools.hidden=true;
     const target=el('section',null,{class:'ap-plan-section'});
     target.append(el('h3','What do I need? · Hypothetical score'),note('Find the smallest score on a point-increment grid starting at zero, up to your maximum. Other entered scores stay fixed. Each candidate evaluated counts the selected assignment and recalculates replacements, assignment limits, and final rounding.'));
@@ -3162,8 +3289,11 @@ const GradeDOM = (() => {
     const upperCategories=new Map((upper?.categories||[]).map(c=>[c.name,c]));
     for(const c of result.categories){
       const share=rules.mode==='weighted'?(weightTotal?c.weight/weightTotal:0):(result.totalPossible?c.possible/result.totalPossible:0),high=upperCategories.get(c.name);
-      const contribution=percent=>`${fmt(percent*share*(rules.averageMaximum||100)/100)} ${rules.averageMaximum?'average points':'percentage points'}`;
-      const cells=ranged?[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,`${fmt(high.earned)} / ${fmt(high.possible)}`,planningFormat(c.percent,rules),planningFormat(high.percent,rules),`${fmt(share*100)}%`,contribution(c.percent),contribution(high.percent)]:[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,planningFormat(c.percent,rules),`${fmt(share*100)}%`,contribution(c.percent)];
+      const contribution=category=>{
+        const fraction=rules.mode==='weighted'?category.percent*share/100:result.totalPossible?category.earned/result.totalPossible:0;
+        return `${fmt(fraction*(rules.averageMaximum||100))} ${rules.averageMaximum?'average points':'percentage points'}`;
+      };
+      const cells=ranged?[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,`${fmt(high.earned)} / ${fmt(high.possible)}`,planningFormat(c.percent,rules),planningFormat(high.percent,rules),`${fmt(share*100)}%`,contribution(c),contribution(high)]:[c.name,`${fmt(c.earned)} / ${fmt(c.possible)}`,planningFormat(c.percent,rules),`${fmt(share*100)}%`,contribution(c)];
       const row=el('tr');for(const text of cells)row.append(el('td',text));body.append(row);
     }
     table.append(body);const scroll=el('div',null,{class:'ap-plan-scroll'});scroll.append(table);box.append(scroll);
@@ -3301,6 +3431,7 @@ const GradeDOM = (() => {
       // Use the same scenario rows as the calculation, including counted ranges
       // on assignments whose single-score draft is still blank.
       const rows=context.active?labModel().assignments:context.parsed.assignments;
+      for(const balance of context.categoryBalances ?? posted.categoryBalances ?? [])if(balance.possible>0)active.add(balance.name);
       for(const assignment of rows || [])if(assignment.included !== false && Number.isFinite(assignment.earned) &&
         Number.isFinite(assignment.possible) && assignment.possible > 0)active.add(normalizedCategory(assignment.category));
       return active;
@@ -3472,7 +3603,7 @@ const GradeDOM = (() => {
   function refreshGradeLab(info,key,current,parsed,checked,options){
     const signature=JSON.stringify([profileKey(),key,options.partial,parsed.assignments.map(a=>[a.id,a.name,a.category,a.earned,a.possible,a.included,a.status,a.rawEarned,a.rawPossible,...(a.pointBounds?[a.pointBounds]:[])]),parsed.rules]);
     const weightSignature=parsed.assignments.some(a=>(a.multiplier??1)!==1)?JSON.stringify(parsed.assignments.map(a=>[a.id,a.multiplier??1])):'';
-    const same=gradeLab && (gradeLab.weightSignature??'')===weightSignature && gradeLab.signature===signature && gradeLab.info.element===info.element &&
+    const same=gradeLab && gradeLab.includeUnlisted===options.includeUnlisted && (gradeLab.weightSignature??'')===weightSignature && gradeLab.signature===signature && gradeLab.info.element===info.element &&
       [...gradeLab.overlays].every(([cell,saved])=>cell.isConnected && saved.original.parentNode===cell && saved.ui.parentNode===cell) &&
       parsed.assignments.every((a,i)=>a.sourceRow===gradeLab.parsed.assignments[i]?.sourceRow
         && (a.sourceRows||[]).length===(gradeLab.parsed.assignments[i]?.sourceRows||[]).length
@@ -3489,7 +3620,7 @@ const GradeDOM = (() => {
       const toolbar=el('section',null,{id:'ap-grade-lab','data-ap-owned':'grade-lab','aria-label':'Hypothetical grade testing'});
       labContain(toolbar);
       gradeLab={signature,weightSignature,key,info,current,parsed,active:false,edits:new Map(),ranges:new Map(),added:[],overlays:new Map(),editors:new Map(),addedEditors:new Map(),assignmentButtons:new Map(),rowActions:[],badges:[],newBody:null,toolbar,
-        baselineError:labBaselineError(parsed,checked,options.partial),rounding:checked.rounding??null,partial:options.partial,result:null};
+        postedCheck:checked,baselineError:labBaselineError(parsed,checked,options.partial),rounding:checked.rounding??null,partial:options.partial,includeUnlisted:options.includeUnlisted,result:null};
       const actions=el('div',null,{class:'ap-lab-actions'});
       const toggle=button('Start grade testing',()=>setGradeLabActive(!gradeLab.active));toggle.id='ap-lab-toggle';toggle.setAttribute('aria-pressed','false');
       const add=button('Add hypothetical assignment',()=>{if(!gradeLab.active)setGradeLabActive(true);addLabAssignment();});add.id='ap-lab-add';
@@ -3548,6 +3679,7 @@ const GradeDOM = (() => {
     clearLabOverlays();gradeLab.active=active;
     gradeLab.edits.clear();gradeLab.added=[];
     gradeLab.replacementDraft=clone(planningCourse().replacementRules||[]);
+    if(!active)refreshLabCategoryBalances();
     gradeLab.targetSolution=null;
     clearPlanningRange(true);
     if(gradeLab.planning){
@@ -4821,7 +4953,10 @@ window.addEventListener('pagehide',abortScheduleRequests);
       :'No graded assignments yet. Circles appear when scores are posted.');
     const categories=new Map();
     const entries=[];let ungradedCount=0,excludedCount=0;
-    for(const a of assignments){
+    const unlisted=(rules.categoryBalances||[]).map(({name,earned,possible})=>({
+      id:'unlisted:'+name,name:'Unlisted points',category:name,earned,possible,unlisted:true
+    }));
+    for(const a of [...assignments,...unlisted]){
       const ungraded=a.status==='ungraded'||a.earned===null;
       // Aeries marks both blank and explicitly excluded rows included:false.
       // Explicit exclusions take precedence, even when their score is blank.
@@ -4831,19 +4966,20 @@ window.addEventListener('pagehide',abortScheduleRequests);
       const possible=GradeMath.parseNumber(a.possible),earned=ungraded?null:GradeMath.parseNumber(a.earned);
       const multiplier=GradeMath.parseNumber(a.multiplier??1),weightedPossible=possible*multiplier;
       const weight=rules.mode==='weighted'?(Object.hasOwn(rules.weights||{},category)?GradeMath.parseNumber(rules.weights[category]):null):0;
-      const weightUnavailable=possible===null||possible<=0?'Positive possible points unavailable':
+      const earnedOnly=a.unlisted && possible===0;
+      const weightUnavailable=earnedOnly?'Adds earned points only':possible===null||possible<=0?'Positive possible points unavailable':
         !(multiplier>0)||!Number.isFinite(weightedPossible)||weightedPossible<=0?'Positive assignment weight unavailable':
         rules.mode==='weighted'&&(weight===null||weight<0)?'Category weight unavailable':'';
       if(!weightUnavailable){
         const subtotal=categories.get(category)||{possible:0,weight};
         subtotal.possible+=weightedPossible;categories.set(category,subtotal);
       }
-      const percent=ungraded?null:earned/possible*100;
-      if(!ungraded&&!Number.isFinite(percent))return fail('An assignment score is too large to display reliably in the weight map.');
+      const percent=ungraded||earnedOnly?null:earned/possible*100;
+      if(!ungraded&&!earnedOnly&&!Number.isFinite(percent))return fail('An assignment score is too large to display reliably in the weight map.');
       const id=String(a.id).trim();
       entries.push({id,name:typeof a.name==='string'&&a.name.trim()?a.name.trim():id,
-        number:id.replace(/^aeries:/,''),category,earned,possible,multiplier,weightedPossible,ungraded,weightUnavailable,
-        share:null,weight:null,percent,categoryShare:null,categoryPossible:null});
+        number:a.unlisted?'Σ':id.replace(/^aeries:/,''),category,earned,possible,multiplier,weightedPossible,ungraded,unlisted:Boolean(a.unlisted),weightUnavailable,
+        share:earnedOnly?0:null,weight:earnedOnly?0:null,percent,categoryShare:null,categoryPossible:null});
     }
     if(!entries.length)return fail('No assignments to show. Explicitly excluded assignments stay out of the weight map.');
     const totals=[...categories.values()];
@@ -4933,6 +5069,7 @@ window.addEventListener('pagehide',abortScheduleRequests);
       buildWeightEntries(parsed.assignments,checked.model.rules,showUngraded);
     const c=profile().courses[key];
     for(const entry of built.entries){
+      if(entry.unlisted){entry.scoreValue=entry.percent;entry.scoreUnit='percent';entry.color='#475569';continue;}
       if(entry.ungraded){entry.scoreValue=null;entry.scoreUnit=checked.model.rules.averageMaximum?'average':'percent';entry.color='#64748b';continue;}
       const source=parsed.assignments.find(a=>String(a.id)===entry.id);
       const posted=GradeDOM.assignmentGrade(source);
@@ -5005,16 +5142,20 @@ window.addEventListener('pagehide',abortScheduleRequests);
       }
     });
     detail.append(detailText,jumpButton);
-    const scoreText=e=>e.ungraded?'Ungraded · '+(e.possible!==null&&e.possible>=0?GradeMath.format(e.possible,4)+' possible points':'possible points unavailable'):
+    const scoreText=e=>e.unlisted?`${GradeMath.format(e.earned,4)} earned / ${GradeMath.format(e.possible,4)} possible (combined)`:e.ungraded?'Ungraded · '+(e.possible!==null&&e.possible>=0?GradeMath.format(e.possible,4)+' possible points':'possible points unavailable'):
       GradeMath.format(e.earned,4)+' / '+GradeMath.format(e.possible,4)+' · '+GradeMath.format(e.scoreValue,2)+(e.scoreUnit==='percent'?'%':' average points');
     const weightText=e=>e.weightUnavailable|| (e.share===0?'0% — category does not count':weightPercent(e.weight)+(state.preview?' of preview weight':' of grade'));
     const show=e=>{
       shownAssignment=e;
+      jumpButton.hidden=Boolean(e.unlisted);
       jumpButton.setAttribute('aria-label','Show assignment '+e.number+': '+e.name+' in gradebook');
       detail.querySelector('.ap-weight-jump-error')?.remove();
       detailText.replaceChildren(el('strong',e.name),el('div',e.category+' · '+scoreText(e)));
       detailText.append(el('p',weightText(e)));
-      if(e.weightUnavailable)detailText.append(note('This assignment stays outside the preview denominators until Aeries provides positive possible points and, in a weighted class, a valid category weight. A known 0% category remains listed without a circle.'));
+      if(e.unlisted)detailText.append(note('These points are the difference between the posted category total and the listed scores.'));
+      if(e.weightUnavailable){
+        if(!e.unlisted)detailText.append(note('This assignment stays outside the preview denominators until Aeries provides positive possible points and, in a weighted class, a valid category weight. A known 0% category remains listed without a circle.'));
+      }
       else if(state.rules.mode==='weighted')detailText.append(note(weightPercent(e.categoryShare*100)+(state.preview?' preview':' active')+' category share × '+GradeMath.format(e.weightedPossible,4)+' / '+GradeMath.format(e.categoryPossible,4)+(state.preview?' preview':' counted')+' category points'));
       else detailText.append(note(GradeMath.format(e.weightedPossible,4)+' / '+GradeMath.format(state.totalPossible,4)+(state.preview?' preview':' counted')+' points'));
       if(e.multiplier!==1)detailText.append(note(`Counts as ${GradeMath.format(e.multiplier)} assignments: ${GradeMath.format(e.possible)} possible points × ${GradeMath.format(e.multiplier)} = ${GradeMath.format(e.weightedPossible)} weighted points.`));

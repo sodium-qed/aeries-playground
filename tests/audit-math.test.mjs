@@ -223,6 +223,108 @@ test('posted percentage reconciliation respects visible decimals and rejects gen
   assert.ok(math.fromAeries(rows, postedRules(), { partial: true }).error);
 });
 
+test('unlisted points anchor projections, target searches, ranges and impacts to the posted grade', () => {
+  const rows = [assignment('visible', 180, 200)];
+  const posted = postedRules(220, 250, '88%');
+  const checked = math.fromAeries(rows, posted, { includeUnlisted: true });
+  assert.equal(checked.error, null);
+  const { rules } = checked.model;
+  assert.deepEqual(plain(rules.categoryBalances), [{ name: 'Work', earned: 40, possible: 50 }]);
+  assert.equal(checked.result.usedCount, 1);
+  near(checked.result.value, 88);
+  const scenario = [...rows, assignment('next', 50, 50)];
+  near(math.calculate(scenario, rules).value, 90);
+  near(math.calculate([{ ...rows[0], earned: 200 }], rules).value, 96);
+  near(math.calculate([{ ...rows[0], included: false }], rules).value, 80);
+  near(math.impacts(rows, rules)[0].delta, 8);
+  const target = math.solveTarget(scenario, rules, { assignmentId: 'next', target: 90, maximumEarned: 50, step: 1 });
+  assert.equal(target.earned, 50);
+  const range = math.calculateRanges(scenario, rules, [{ assignmentId: 'next', lowEarned: 0, highEarned: 50 }]);
+  near(range.lowValue, 220 / 300 * 100); near(range.highValue, 90);
+  assert.equal(math.fromAeries(rows, { ...posted, ...rules }, { includeUnlisted: true }).result.totalPossible, 250);
+  const revealed = math.fromAeries([...rows, assignment('posted-later', 40, 50)], posted, { includeUnlisted: true });
+  assert.equal(revealed.error, null); assert.equal(revealed.model.rules.categoryBalances, undefined);
+  assert.equal(rows.length, 1); assert.equal(posted.categoryBalances, undefined);
+});
+
+test('each weighted category keeps its own balance, including unlisted-only categories and a zero score', () => {
+  const rows = [assignment('ordinary', 18, 20, 'Work'), assignment('blank', null, 20, 'Tests', { included: false, status: 'ungraded' }),
+    assignment('excused', 45, 50, 'Tests', { included: false, status: 'excluded' })];
+  const posted = { ...postedRules(), mode: 'weighted', weights: { Work: 40, Tests: 60 }, official: 68,
+    categories: [{ name: 'Work', earned: 18, possible: 40 }, { name: 'Tests', earned: 50, possible: 60 }] };
+  const checked = math.fromAeries(rows, posted, { includeUnlisted: true });
+  assert.equal(checked.error, null);
+  const { rules } = checked.model;
+  assert.deepEqual(plain(rules.categoryBalances), [{ name: 'Work', earned: 0, possible: 20 }, { name: 'Tests', earned: 50, possible: 60 }]);
+  near(math.calculate([...rows, assignment('next', 10, 10, 'Tests')], rules).value, 18 + 60 / 70 * 60);
+  const map = buildWeightEntries(rows, rules);
+  assert.equal(map.excludedCount, 1); assert.equal(map.ungradedCount, 1);
+  near(map.entries.find(e => e.id === 'ordinary').weight, 20);
+  near(map.entries.find(e => e.unlisted && e.category === 'Tests').weight, 60);
+  near(map.entries.reduce((sum, entry) => sum + entry.weight, 0), 100);
+  const preview = buildWeightEntries(rows, rules, true);
+  near(preview.entries.find(e => e.id === 'blank').weight, 15);
+  near(preview.entries.reduce((sum, entry) => sum + entry.weight, 0), 100);
+  const allUnlisted = math.fromAeries([], posted, { includeUnlisted: true });
+  assert.equal(allUnlisted.result.usedCount, 0); near(allUnlisted.result.value, 68);
+});
+
+test('earned-only adjustments and effective visible score limits are counted once', () => {
+  const rows = [assignment('a', 2, 10)];
+  const posted = { ...postedRules(11, 10, '110%'), scoreFloor: 50, scoreCeiling: 100 };
+  const { model, result } = math.fromAeries(rows, posted, { includeUnlisted: true });
+  assert.deepEqual(plain(model.rules.categoryBalances), [{ name: 'Work', earned: 6, possible: 0 }]);
+  near(result.value, 110);
+  near(math.calculate([{ ...rows[0], earned: 10 }], model.rules).value, 160);
+  const map = buildWeightEntries(rows, model.rules);
+  assert.equal(map.entries.find(e => e.unlisted).weight, 0);
+  assert.equal(map.entries.find(e => !e.unlisted).weight, 100);
+  const other = assignment('other', 5, 10, 'Other');
+  near(math.calculate([other], model.rules).value, 110);
+  assert.ok(math.calculate([other], { ...model.rules, mode: 'weighted', weights: { Work: 50, Other: 50 } }).error);
+  const mult = math.fromAeries([assignment('double', 8, 10, 'Work', { multiplier: 2 })], postedRules(20, 25, '80%'), { includeUnlisted: true });
+  assert.deepEqual(plain(mult.model.rules.categoryBalances), [{ name: 'Work', earned: 4, possible: 5 }]);
+});
+
+test('unlisted balances require complete compatible category totals and an independent matching overall grade', () => {
+  const rows = [assignment('a', 180, 200)];
+  const posted = postedRules(220, 250, '88%');
+  for (const bad of [
+    { categories: [] }, { categories: [{ name: 'Work', possible: 250 }] }, { official: null }, { official: 95 },
+    { categories: [{ name: 'Work', earned: 170, possible: 250 }] }, { categories: [{ name: 'Work', earned: 220, possible: 190 }] },
+    { categories: [{ name: 'Other', earned: 220, possible: 250 }] }, { categories: [posted.categories[0], posted.categories[0]] },
+    { categories: [{ ...posted.categories[0], grade: 75, unit: 'percent', decimals: 2 }] },
+    { averageMaximum: 4 }, { mode: 'weighted', weights: {} }
+  ]) assert.ok(math.fromAeries(rows, { ...posted, ...bad }, { includeUnlisted: true }).error);
+  assert.ok(math.fromAeries(rows, posted, { partial: true, includeUnlisted: true }).error);
+  assert.ok(math.fromAeries(rows, posted, { includeUnlisted: false }).error);
+  const exact = math.fromAeries(rows, postedRules(180.001, 200, '90%'), { includeUnlisted: true });
+  assert.equal(exact.error, null); assert.equal(exact.model.rules.categoryBalances, undefined);
+  const roundedRows = Array.from({length:4}, (_,i) => assignment(String(i), 14.67, 15, 'Work', { pointBounds:[14.665,14.675] }));
+  const rounded = math.fromAeries(roundedRows, postedRules(58.665, 60, '97.78%'), { includeUnlisted: true });
+  assert.ok(rounded.rounding); assert.equal(rounded.model.rules.categoryBalances, undefined);
+});
+
+test('unlisted work in one category can coexist with rounded visible scores in another', () => {
+  const rows = Array.from({length:4}, (_,i) => assignment(String(i), 14.67, 15, 'Work', { pointBounds:[14.665,14.675] }));
+  const rules = { ...postedRules(58.665, 60, '96.66%'),
+    categories: [{ name:'Work', earned:58.665, possible:60 }, { name:'Tests', earned:9, possible:10 }] };
+  const checked = math.fromAeries(rows, rules, { includeUnlisted:true });
+  assert.equal(checked.error, null); assert.equal(checked.rounding.count, 4);
+  assert.deepEqual(plain(checked.model.rules.categoryBalances), [{ name:'Tests', earned:9, possible:10 }]);
+  assert.ok(math.fromAeries([{ ...rows[0], pointBounds:[15,14] }, ...rows.slice(1)], rules, { includeUnlisted:true }).error);
+});
+
+test('a configured replacement accounts for visible points before calculating an unlisted balance', () => {
+  const rows = [assignment('quiz', 5, 10), assignment('final', 10, 10)];
+  const rules = { ...postedRules(26, 30, '86.67%'), replacements:[{ sourceId:'final', targetId:'quiz' }] };
+  const checked = math.fromAeries(rows, rules, { includeUnlisted:true });
+  assert.equal(checked.error, null);
+  assert.deepEqual(plain(checked.model.rules.categoryBalances), [{ name:'Work', earned:6, possible:10 }]);
+  const lowered = [rows[0], { ...rows[1], earned:8 }];
+  near(math.calculate(lowered, checked.model.rules).value, 22 / 30 * 100);
+});
+
 test('reconciliation honors explicit final rounding while retaining raw math for impacts', () => {
   const rows = [assignment('a', 86.1)];
   for (const [rounding, official] of [['up', '87%'], ['down', '86%'], ['nearest', '86%']]) {

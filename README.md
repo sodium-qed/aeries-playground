@@ -5,6 +5,8 @@
 
 Make your Aeries dashboard easier to read, understand how assignments affect a grade, and try “what if?” scores in your browser. Aeries Playground is a userscript for the **MVLA Aeries student portal**, with an optional next-class panel for **Mountain View High School**.
 
+The [v3.1.5 prerelease candidate](docs/RELEASE-SCHEDULE.md#december-13-category-totals-prerelease) adds a read-only **Unlisted points** row for each category whose Aeries totals include points beyond the visible assignments. Grade Lab includes those points when testing scores. [Worked example](docs/CALCULATIONS.md#unlisted-category-points-in-the-v315-candidate)
+
 It is an independent, unofficial project. Hypothetical edits change the local display and calculation; they do not submit grade changes to Aeries. Your posted gradebook and teacher's grading policy remain the reference.
 
 [Install](#install) · [Get started](#get-started) · [Find a feature](#features) · [Update](#update-manually) · [All documentation](docs/README.md)
