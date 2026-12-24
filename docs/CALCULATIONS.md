@@ -88,7 +88,7 @@ Calculations use finite JavaScript numbers, not unlimited decimal precision. Ext
 
 ## Counted assignments and score limits
 
-A counted assignment must be included and have a nonnegative numeric earned score and positive possible points. The native adapter interprets the score that Aeries supplies; it does not infer a score from an assignment title, due date, or a missing-work label.
+A counted assignment must be included and have a nonnegative numeric earned score and nonnegative possible points. In the prepared **v3.2.1** candidate, zero possible points mean earned-only extra credit; earlier versions reject these rows. The native adapter interprets the score that Aeries supplies; it does not infer a score from an assignment title, due date, or a missing-work label. [v3.2.1 availability](RELEASE-3.2.1.md)
 
 | Posted row or model condition | Treatment |
 | --- | --- |
@@ -101,13 +101,18 @@ A counted assignment must be included and have a nonnegative numeric earned scor
 | Whole score in parentheses, such as **(8 / 10)** | Treated as excluded by the native parser. |
 | Letter with an explicit numeric equivalent, such as **A+ (10) / 10** or **A+ (10 / 10)** | The numeric equivalent can be read. A letter alone is not converted to points. |
 | Earned points greater than possible points | Allowed unless limited by a supplied assignment ceiling. |
-| A counted negative or invalid score, or nonpositive denominator | Calculation unavailable; the engine does not silently repair it. |
+| A counted negative or invalid score, or negative or missing denominator | Calculation unavailable; the engine does not silently repair it. |
 | Duplicate assignment ID, including on an excluded row | Calculation unavailable; assignments must have distinct identities. |
-| Counted earned points over a zero-point denominator | Unsupported extra-credit policy; calculation unavailable. |
+| **0 / 0** | Neutral; adds no points and does not activate an otherwise empty weighted category. |
+| Positive earned points over a zero-point denominator | Adds earned points to the course/category numerator without adding possible points. |
 
 Blank scores in the lab remain ungraded even when **Count** is checked. They do not create an active category or contribute possible points to the grade. Turning Count off omits that row from valid calculations. Explicitly excluded posted work starts with Count off; testing can include it locally if you supply a valid score and denominator.
 
 For example, **8/10** plus **blank/10** gives **80%** in Total points mode. Changing the blank to **0/10** gives **8/20 = 40%**. Excluding that zero returns the grade to **80%**. A blank, a counted zero, and an excluded zero are three different states.
+
+In v3.2.1, **8/10** plus **2/0** gives **10/10 = 100%**. A blank `/0` contributes nothing; **0/0** leaves **80%** unchanged. In weighted mode, the bonus uses its own category's positive denominator and weight. A positive-weight category containing only bonus points has no defined percentage, so the calculation explains the missing denominator. An all-zero-denominator points course has no percentage yet.
+
+Enter a zero-point bonus in **Score** and use **Points** for its ranges. Percentage and raw-count conversions are disabled because they need a positive denominator. The target solver can solve for the bonus's earned points when the remaining course supplies a denominator. A percentage replacement requires positive denominators for both source and target. Bonus rows appear in the weight-map list as **Adds earned points only**, with zero denominator share and no circle.
 
 Turning Count off also omits that draft's score, denominator, range, name, and category validation. Its entered values remain available to edit or re-enable; they do not block the remaining scenario. Turning Count back on restores the normal validation, so an unfinished or malformed scored assignment must be corrected before it can contribute to a result.
 
@@ -120,7 +125,7 @@ after minimum = max(e, p × f / 100)       if a minimum is supplied
 after maximum = min(after minimum, p × c / 100)   if a maximum is supplied
 ```
 
-An omitted limit leaves that side unrestricted. Limits must be nonnegative, and the minimum cannot exceed the maximum. Neither limit changes the denominator or makes an ungraded assignment count. They constrain the modeled score rather than rewriting the value typed into the score field.
+An omitted limit leaves that side unrestricted. Limits must be nonnegative, and the minimum cannot exceed the maximum. Neither limit changes the denominator or makes an ungraded assignment count. They constrain the modeled score rather than rewriting the value typed into the score field. In v3.2.1, percentage limits apply only to positive-denominator rows; they leave earned-only extra credit intact. Assignment multipliers still multiply its earned contribution.
 
 For example, with a **50% minimum** and **100% maximum**, scores **1/10** and **12/10** contribute **5/10** and **10/10**. The result is **15/20 = 75%**. Without limits, they contribute the original points. Aeries' recognized minimum/maximum legend supplies these policies when available; a saved profile can explicitly override them for testing.
 
@@ -141,7 +146,7 @@ Raw earned marks may be fractional, zero, or above the raw total. Both denominat
 
 Points entered directly are not deliberately rounded to hundredths. Their linked raw value is an approximate equivalent, and display formatting is not fed back into the stored point value. Entering a missing raw total first can derive that equivalent while retaining points as the authoritative input. Changing a raw field deliberately switches to the raw-conversion calculation.
 
-The score controls accept ordinary signed decimal notation, then enforce nonnegative earned values and positive denominators. Use plain numbers such as `6.5`, rather than `65%`, a comma-formatted value, or scientific notation in these controls. Formatting in the original Aeries page is parsed separately.
+The score controls accept ordinary signed decimal notation, then enforce nonnegative earned values and totals. Percentage and raw-score conversions require positive denominators; direct Score points can use a zero total. Use plain numbers such as `6.5`, rather than `65%`, a comma-formatted value, or scientific notation in these controls. Formatting in the original Aeries page is parsed separately.
 
 There is no general snapping of entered scores to whole points or to integer dashboard ratings. Raw conversion, the target solver's chosen increment, final-grade rounding, and display formatting are separate operations. Switching range display units also retains each endpoint's entered basis until that endpoint is edited.
 
@@ -417,7 +422,7 @@ The step grid always begins at zero; it is not anchored to the assignment's curr
 
 ## Score-range calculation
 
-Turn on **Range** for one or more assignments and enter nonnegative lower and upper bounds, with lower no greater than upper. Counted ranges require positive possible points. Percentage-based books allow **Points** or **# correct**; raw bounds need a positive raw total and use the [round-down conversion](#raw-marks-and-gradebook-points). Native four-point books use points.
+Turn on **Range** for one or more assignments and enter nonnegative lower and upper bounds, with lower no greater than upper. Counted ranges require nonnegative possible points; zero-point bonuses use **Points** only in v3.2.1. Percentage-based books allow **Points** or **# correct**; raw bounds need positive gradebook and raw totals and use the [round-down conversion](#raw-marks-and-gradebook-points). Native four-point books use points.
 
 For an assignment with a usable single score, enabling Range initializes both bounds from that score. For a blank score, it starts at zero through the available total. Review these initial values; they are editable defaults, not predicted outcomes. Equal bounds are valid. Bounds above possible points are also allowed, with any configured assignment ceiling applied during calculation. Ranges have no separate score-increment control.
 
@@ -486,7 +491,7 @@ There are two deliberately limited empty-course cases:
 - **First-assignment testing:** an entirely ungraded course can enter the lab if the missing-only filter is off, recognized category totals exist, and category earned/possible/grade values and the overall grade are absent or zero. This permits a hypothetical first score without treating existing blanks as zero.
 - **Ungraded weight preview:** an empty current grade can be accepted when its category totals pass the map's reconciliation checks and the overall grade is absent or zero. Categories without a recognized numeric average still need usable earned/possible totals, normally zero; missing totals are not automatically accepted. This includes blank category grades in a native four-point book.
 
-These checks do not infer arbitrary drop-lowest rules, hidden exclusions, different assignment weighting inside a four-point rubric, zero-point extra-credit policies, or additional teacher adjustments. Course-title recognition and native page selectors also have limits. Load the complete grading period and inspect the visible scores and known policy before changing a profile to explain a discrepancy. When a policy cannot be represented, the official gradebook remains authoritative.
+These checks do not infer arbitrary drop-lowest rules, hidden exclusions, different assignment weighting inside a four-point rubric, bonus policies beyond earned-only zero-point rows, or additional teacher adjustments. Course-title recognition and native page selectors also have limits. Load the complete grading period and inspect the visible scores and known policy before changing a profile to explain a discrepancy. When a policy cannot be represented, the official gradebook remains authoritative.
 
 ### Unlisted category points in the v3.1.5 candidate
 

@@ -1,5 +1,14 @@
 # Scheduled prereleases
 
+## December 27 zero-point extra-credit prerelease
+
+| Publication | Pacific execution window | UTC execution window |
+| --- | --- | --- |
+| v3.2.1 documentation | Wednesday, December 23, 2026, 7–8 p.m. PST | December 24, 03:00–04:00 UTC |
+| v3.2.1 public GitHub prerelease | Sunday, December 27, 2026, 7–8 p.m. PST | December 28, 03:00–04:00 UTC |
+
+The v3.2.1 documentation is published on December 23; its code remains scheduled for December 27. This follows the December 20 release. The separate ChatGPT tasks use flexible evening windows in **America/Los_Angeles**. The update fixes neutral 0/0 assignments and earned-only extra credit in Grade Lab, targets, ranges and the offline viewer. It preserves the stable Latest release. [v3.2.1 notes](RELEASE-3.2.1.md)
+
 ## December 20 offline gradebook prerelease
 
 | Publication | Pacific time | UTC |
@@ -7,7 +16,7 @@
 | Offline score backup documentation | Wednesday, December 16, 2026, 11:59 p.m. PST | December 17, 07:59 UTC |
 | v3.2.0 public GitHub prerelease | Sunday, December 20, 2026, 11:59 p.m. PST | December 21, 07:59 UTC |
 
-The prerelease includes the backup-enabled userscript and a standalone offline viewer. [v3.2.0 notes](RELEASE-3.2.0.md) · [Offline backup guide](OFFLINE-SCORES.md)
+The earlier documentation was published in [commit 9640e74](https://github.com/sodium-qed/aeries-playground/commit/9640e74b051e7adf3e3246e6462c28ede444f920). GitHub published the [v3.2.0 prerelease](https://github.com/sodium-qed/aeries-playground/releases/tag/v3.2.0) on December 21, 2026 at 12:08:38 a.m. PST (08:08:38 UTC). The planned times above remain as schedule history. The prerelease includes the backup-enabled userscript and a standalone offline viewer. [v3.2.0 notes](RELEASE-3.2.0.md) · [Offline backup guide](OFFLINE-SCORES.md)
 
 ## December 13 category totals prerelease
 
