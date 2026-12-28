@@ -287,6 +287,53 @@ test('percentage scores allow zero and extra credit, treat blank as ungraded, an
   assert.ok(Math.abs(fractional-14.66666655)<1e-12);
 });
 
+test('zero-point Score controls retain earned points and disable undefined percentage/raw entry', () => {
+  const { api } = fixture();
+  const bonus = assignment({ id: 'posted:2', name: 'Bonus', earned: 2, possible: 0, rawEarned: 1, rawPossible: 2 });
+  const state = lab(api, [assignment(), bonus]);
+  let current = api.labDraft(bonus);
+  assert.equal(current.scoreMode, 'points');
+  assert.equal(api.labScoreState(current).error, '');
+  const editor = api.buildLabScoreControls(current, bonus.name, next => { current=next; state.edits.set(bonus.id,next); });
+  const range = api.buildLabRangeControls(bonus.id, bonus.name, () => editor.sync(current));
+  api.connectLabRangeControls(editor, range); editor.sync(current);
+  assert.equal(editor.earned.disabled, false);
+  for (const control of [editor.percentage, editor.rawEarned, editor.rawPossible]) assert.equal(control.disabled, true);
+  editor.earned.value='3'; editor.earned.dispatch('input');
+  assert.equal(api.labModel().error, '');
+  assert.equal(api.labModel().assignments[1].earned, 3);
+  assert.ok(Math.abs(api.GradeMath.calculate(api.labModel().assignments, rules).value-110)<1e-10);
+  range.enabled.checked=true; range.enabled.dispatch('change');
+  assert.equal(range.mode.value, 'points');
+  assert.equal(editor.possible.getAttribute('aria-invalid'), 'false');
+  range.low.value='1'; range.low.dispatch('input');
+  range.high.value='4'; range.high.dispatch('input');
+  const result = api.labRangeScenario(api.labModel(), rules).result;
+  assert.equal(result.lowValue, 90); assert.equal(result.highValue, 120);
+  range.enabled.checked=false; range.enabled.dispatch('change');
+  assert.equal(editor.percentage.disabled, true); assert.equal(editor.earned.disabled, false);
+  editor.possible.value='10'; editor.possible.dispatch('input');
+  assert.equal(editor.percentage.disabled, false);
+  assert.equal(editor.percentage.value, '30');
+});
+
+test('zero-point blank drafts use Points ranges and raw/percentage conversions remain undefined', () => {
+  const { api } = fixture();
+  const bonus = assignment({ earned: null, possible: 0, status: 'ungraded', rawPossible: 5 });
+  lab(api, [bonus]);
+  const current = api.labDraft(bonus);
+  assert.equal(current.scoreMode, 'points');
+  const range = api.buildLabRangeControls(bonus.id, bonus.name, () => range.sync(current));
+  range.enabled.checked=true; range.enabled.dispatch('change');
+  assert.equal(range.low.value, '0'); assert.equal(range.high.value, '0');
+  assert.equal(api.labModel().error, '');
+  assert.match(api.labScoreState(draft({ possible: '0', scoreMode: 'percentage', percentage: '50' })).error, /enter earned points in Score/);
+  assert.match(api.labRangeState({ mode: 'percentage', low: '10', high: '20', lowMode: 'percentage', highMode: 'percentage' }, current).error, /enter bounds in Points/);
+  const converted = api.updateLabScoreDraft(draft({ possible:'10', scoreMode:'percentage', percentage:'80' }), 'possible', '0');
+  assert.equal(converted.scoreMode, 'points'); assert.equal(converted.earned, '8');
+  assert.equal(api.labScoreState(converted).error, '');
+});
+
 test('percentage ranges keep each bound’s entered units and update hypothetical totals', () => {
   const { api } = fixture();
   const original = assignment({earned:30,possible:40});

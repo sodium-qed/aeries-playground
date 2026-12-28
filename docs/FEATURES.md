@@ -356,7 +356,7 @@ Edits save automatically per course/profile/year. Complete, valid rules apply im
 
 With testing active:
 
-1. Create or choose the assessment under **Assignment to solve for**, with positive possible points.
+1. Create or choose the assessment under **Assignment to solve for**, with nonnegative possible points. The prepared [v3.2.1 candidate](RELEASE-3.2.1.md) supports zero-point extra credit when the course has a usable denominator.
 2. Enter **Target course grade** in percent or the stated average scale.
 3. Enter nonnegative **Maximum earned points** and positive **Score increment in points**.
 4. Add any applicable replacement rules, then clear or finish any unfinished rule fields.
@@ -499,7 +499,7 @@ Start with the [troubleshooting guide](TROUBLESHOOTING.md). It groups recovery b
 
 ## Limitations
 
-Playground does not provide persistent scenarios, scenario export/import, grade history, grade notifications, transcript GPA, automatic account separation, or other schools' schedule support. It does not infer drop-lowest, hidden exclusions, arbitrary teacher rules, or zero-point extra-credit policies.
+Playground does not provide persistent scenarios, scenario export/import, grade history, grade notifications, transcript GPA, automatic account separation, or other schools' schedule support. It does not infer drop-lowest, hidden exclusions, arbitrary teacher rules, or bonus policies beyond the earned-only zero-point rows supported in the prepared [v3.2.1 candidate](RELEASE-3.2.1.md).
 
 Automatic average-gradebook parsing is tailored to recognized four-point layouts; bare numeric averages have narrow course-title recognition. A display scale or custom grading profile does not make every other gradebook format supported. There is no current generic table-import/mapping interface.
 
