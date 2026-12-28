@@ -1,0 +1,59 @@
+name: Publish verified v3.2.1 prerelease only
+on:
+  push:
+    branches: [release-only/v3.2.1-publication]
+    paths: [.github/workflows/publish-v321-only.yml]
+permissions:
+  contents: write
+concurrency:
+  group: publish-verified-v321-only
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sodium-qed/aeries-playground'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out release staging history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - name: Prepare publisher and restore exact original candidate commits
+        shell: python
+        run: |
+          from pathlib import Path
+          Path('/tmp/publish-v321.py').write_text("import base64, hashlib, json, os, re, subprocess, urllib.request, urllib.parse\nfrom pathlib import Path\n\nREPO = 'sodium-qed/aeries-playground'\nAPI = 'https://api.github.com/repos/' + REPO\nCANDIDATE = '740c9d90fee94f0b818fea70584b667a8ff8b147'\nMAIN = 'b2f17834cb05776250bec8c08d56e20ed1b9d865'\nASSETS = {'aeries-playground.user.js': (445961, 'c055866fd2f4e72a4816ded6b79f218805aa1c1a11570db99c6cdc22b263a65a'), 'aeries-offline-viewer.html': (715640, '7997101b7deafd421ea77092d59be44fb6d14be8d7794bce75e06cf7fbc1ed50')}\n\ndef api(path, method='GET', body=None, binary=None):\n    url = path if path.startswith('https://') else API + path\n    data = binary if binary is not None else (json.dumps(body).encode() if body is not None else None)\n    headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}\n    if data is not None: headers['Content-Type'] = 'application/octet-stream' if binary is not None else 'application/json'\n    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers, method=method)) as response:\n        return json.load(response)\n\ndef verify_guards():\n    assert api('/git/ref/heads/main')['object']['sha'] == MAIN, 'main changed; inspect before continuing'\n    latest = api('/releases/latest')\n    assert latest['tag_name'] == 'v3.0.0' and latest['id'] == 423949198 and not latest['prerelease'] and not latest['draft'], 'stable Latest changed'\n\ndef download(asset):\n    request = urllib.request.Request(asset['url'], headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/octet-stream'})\n    with urllib.request.urlopen(request) as response: return response.read()\n\nverify_guards()\nassert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == CANDIDATE\nassert subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip() == '32497c07381a8e0d8ee2a2bf34802e204c714dbf'\nfor name, (size, sha) in ASSETS.items():\n    data = Path(name).read_bytes()\n    assert len(data) == size and hashlib.sha256(data).hexdigest() == sha, name\n\nrefs = api('/git/refs/tags')\ntags = [r for r in refs if r['ref'] == 'refs/tags/v3.2.1']\nif tags:\n    assert len(tags) == 1 and tags[0]['object']['type'] == 'commit' and tags[0]['object']['sha'] == CANDIDATE, 'conflicting tag'\nelse:\n    subprocess.run(['git', 'push', 'origin', CANDIDATE + ':refs/tags/v3.2.1'], check=True)\nbranches = api('/git/matching-refs/heads/prerelease/zero-point-extra-credit-3.2.1')\nif branches:\n    assert len(branches) == 1 and branches[0]['object']['sha'] == CANDIDATE, 'conflicting candidate branch'\nelse:\n    subprocess.run(['git', 'push', 'origin', CANDIDATE + ':refs/heads/prerelease/zero-point-extra-credit-3.2.1'], check=True)\n\nreleases = api('/releases?per_page=100')\nmatches = [r for r in releases if r['tag_name'] == 'v3.2.1']\nassert len(matches) <= 1, 'multiple matching releases'\nnotes = Path('docs/RELEASE-3.2.1.md').read_text()\ndef link(match):\n    text, target = match.groups()\n    if target.startswith(('https://', 'http://', '#')): return match.group(0)\n    full = urllib.parse.urljoin('https://github.com/' + REPO + '/blob/v3.2.1/docs/', target)\n    return '[' + text + '](' + full + ')'\nnotes = re.sub(r'\\[([^\\]]+)\\]\\(([^)]+)\\)', link, notes)\nnotes += '\\n\\n## Publication validation — December 27, 2026\\n\\nPublished from verified candidate `'+CANDIDATE+'`. All 441 Node tests, userscript syntax/metadata, documentation links and the reproducible offline-viewer build passed again. The focused Chromium regression also passed in GitHub Actions using fictional records, covering neutral 0/0 rows, earned-only edits, target/apply, ranges, reset and local-only requests. No live Aeries or real student records were used. The preparation-era browser limitation above is retained as history.\\n\\nThis is a prerelease. v3.0.0 remains stable Latest; main is unchanged.\\n'\nif matches:\n    release = matches[0]\n    assert release['prerelease'], 'matching release is not a prerelease'\nelse:\n    release = api('/releases', 'POST', {'tag_name':'v3.2.1','target_commitish':CANDIDATE,'name':'Aeries Playground v3.2.1 prerelease','body':notes,'draft':True,'prerelease':True,'make_latest':'false'})\nassets = api('/releases/' + str(release['id']) + '/assets')\nassert len({a['name'] for a in assets}) == len(assets), 'duplicate assets'\nassert {a['name'] for a in assets} <= set(ASSETS), 'unrelated existing assets'\nfor name, (size, sha) in ASSETS.items():\n    existing = next((a for a in assets if a['name'] == name), None)\n    if existing is None:\n        assert release['draft'], 'published release is missing an asset'\n        existing = api(release['upload_url'].split('{')[0] + '?name=' + urllib.parse.quote(name), 'POST', binary=Path(name).read_bytes())\n    assert existing['size'] == size and existing.get('digest') == 'sha256:' + sha, 'asset metadata mismatch'\n    data = download(existing)\n    assert len(data) == size and hashlib.sha256(data).hexdigest() == sha, 'download mismatch'\nverify_guards()\nif release['draft']:\n    release = api('/releases/' + str(release['id']), 'PATCH', {'body':notes,'draft':False,'prerelease':True,'make_latest':'false'})\nassert not release['draft'] and release['prerelease']\nassets = api('/releases/' + str(release['id']) + '/assets')\nassert len(assets) == 2 and {a['name'] for a in assets} == set(ASSETS)\nfor asset in assets:\n    data = download(asset); size, sha = ASSETS[asset['name']]\n    assert len(data) == size and hashlib.sha256(data).hexdigest() == sha\nassert api('/git/ref/tags/v3.2.1')['object']['sha'] == CANDIDATE\nverify_guards()\nprint('VERIFIED PUBLIC PRERELEASE:', release['html_url'])\nfor a in assets: print(a['browser_download_url'], a['digest'])\n")
+          import base64, subprocess
+          commits={'7321cc8fbe175df720f32e5d726274db55cdd680': 'dHJlZSA3ZmIzOTNjZDhlOWQ5ZDQyNGRhMDRmNzVjZGU3ZDA1Y2E4NmI5NWYwCnBhcmVudCBhZjEzNzIwZDdiNzI4ZTBjM2ZkN2QzNTQyYzVjNGFjMTZlNDhmOWFlCmF1dGhvciBDb2RleCA8Y29kZXhAb3BlbmFpLmNvbT4gMTc5NzA2MDA0NyAtMDgwMApjb21taXR0ZXIgQ29kZXggPGNvZGV4QG9wZW5haS5jb20+IDE3OTcwNjAwNDcgLTA4MDAKCk1hdGNoIHRoZSBvZmZsaW5lIGRhc2hib2FyZCBhbmQgZ3JhZGVib29rIHRvIHJlbmRlcmVkIHBvcnRhbCBjYXJkcywgaW1hZ2VzIGFuZCBtZWFzdXJlZCBsYXlvdXQK', 'b5d8500145b7c3dfdfcf054839d4d7e93f3f6394': 'dHJlZSBiMTg1NWQ1MjAzMDRhNzc2NGI2MWE2YThkOWM2YTY4YmY1ZjNkZDY1CnBhcmVudCA3MzIxY2M4ZmJlMTc1ZGY3MjBmMzJlNWQ3MjYyNzRkYjU1Y2RkNjgwCmF1dGhvciBDb2RleCA8Y29kZXhAb3BlbmFpLmNvbT4gMTc5NzM4MzUxNiAtMDgwMApjb21taXR0ZXIgQ29kZXggPGNvZGV4QG9wZW5haS5jb20+IDE3OTczODM1MTYgLTA4MDAKCkNvdW50IHplcm8tcG9pbnQgZXh0cmEgY3JlZGl0IHdpdGhvdXQgYmxvY2tpbmcgZ3JhZGUgcHJvamVjdGlvbnMK', '740c9d90fee94f0b818fea70584b667a8ff8b147': 'dHJlZSAzMjQ5N2MwNzM4MWE4ZTBkOGVlMmEyYmYzNDgwMmUyMDRjNzE0ZGJmCnBhcmVudCBiNWQ4NTAwMTQ1YjdjM2RmZGZjZjA1NDgzOWQ0ZDdlOTNmM2Y2Mzk0CmF1dGhvciBDb2RleCA8Y29kZXhAb3BlbmFpLmNvbT4gMTc5NzM4MzUzOSAtMDgwMApjb21taXR0ZXIgQ29kZXggPGNvZGV4QG9wZW5haS5jb20+IDE3OTczODM1MzkgLTA4MDAKCktlZXAgc2NoZWR1bGVkIGRvY3VtZW50YXRpb24gYWxpZ25lZCB3aXRoIGN1cnJlbnQgcHVibGljIGd1aWRlcwo='}
+          for sha, raw in commits.items():
+              actual=subprocess.check_output(['git','hash-object','-t','commit','-w','--stdin'],input=base64.b64decode(raw)).decode().strip()
+              assert actual == sha, (actual,sha)
+          subprocess.run(['git','checkout','--detach','740c9d90fee94f0b818fea70584b667a8ff8b147'],check=True)
+          subprocess.run(['git','fsck','--no-dangling'],check=True)
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify candidate, metadata, documentation and reproducible viewer
+        run: |
+          node --test tests/*.test.mjs
+          node scripts/check-userscripts.mjs
+          node scripts/check-documentation.mjs
+          node scripts/build-offline-viewer.mjs --check
+      - name: Install Playwright test driver
+        run: python3 -m pip install playwright
+      - name: Execute fictional zero-point browser regression
+        shell: python
+        run: |
+          import os, shutil, subprocess
+          chrome = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
+          if not chrome:
+              subprocess.run(['python3', '-m', 'playwright', 'install', '--with-deps', 'chromium'], check=True)
+          env = os.environ.copy()
+          if chrome: env['PLAYWRIGHT_CHROMIUM_EXECUTABLE'] = chrome
+          subprocess.run(['python3', 'tests/zero-point-extra-credit-browser.py'], env=env, check=True)
+      - name: Publish only verified tag and two prerelease assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 /tmp/publish-v321.py
