@@ -17,12 +17,18 @@ export async function buildViewer() {
   const [script, gate, shell, adapter] = await Promise.all([
     read('aeries-playground.user.js'), read('offline/viewer.html'), read('offline/portal.html'), read('offline/portal.js')
   ]);
+  const [fontLicense, regular, semibold, bold] = await Promise.all([
+    read('offline/fonts/OFL.txt'), ...['Regular','SemiBold','Bold'].map(style => readFile(file('offline/fonts/NunitoSans-' + style + '.woff'), 'base64'))
+  ]);
+  const fonts = [regular, semibold, bold].map((data,i) =>
+    '@font-face{font-family:"Nunito Sans";font-weight:' + ['100 500','600','700 900'][i] +
+    ';font-style:normal;font-display:swap;src:url(data:font/woff;base64,' + data + ') format("woff")}').join('\n');
   const license = script.slice(script.indexOf('/*\n * BEGIN LICENSE READING EDITION'), script.indexOf('\n(() => {'));
   const runtime = between(script, '  // BEGIN shared gradebook runtime\n', '  // END shared gradebook runtime');
   const frame = '\n' + license + '\n(() => {\n"use strict";\n' + runtime + '\n' + adapter + '\n})();\n';
   if (/<\/script\b/i.test(frame)) throw new Error('A closing script tag cannot be embedded in the viewer.');
   const opener = between(gate, '<script id="opener">', '</script>');
-  const template = '<template id="portal-template">\n' + shell + '<script id="portal-script">' + frame + '</script>\n</template>';
+  const template = '<template id="portal-template">\n' + shell.replace('/* PORTAL_FONTS */', () => '/*\n' + fontLicense + '\n*/\n' + fonts) + '<script id="portal-script">' + frame + '</script>\n</template>';
   return gate.replace('%%OPEN_HASH%%', hash(opener)).replace('%%PORTAL_HASH%%', hash(frame))
     .replace('<!-- OFFLINE_PORTAL -->', () => template);
 }
