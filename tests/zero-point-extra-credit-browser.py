@@ -13,7 +13,10 @@ spec.loader.exec_module(fixtures)
 
 
 def gradebook():
-    page = fixtures.details(0, '90001')
+    # The shared backup fixture includes an image GET unrelated to Grade Lab.
+    # Remove it so the local-only assertion measures requests from this scenario.
+    page = fixtures.details(0, '90001').replace(
+        '<img src="https://assets.example.invalid/private.png">', '')
     rows = []
     for n, name, score, percent in [(1, 'Regular work', '80 / 100', '80%'),
                                     (2, 'Bonus poster', '0 / 0', ''),
