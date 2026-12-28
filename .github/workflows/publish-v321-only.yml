@@ -30,6 +30,7 @@ jobs:
               assert actual == sha, (actual,sha)
           subprocess.run(['git','update-index','--force-remove','.github/workflows/publish-v321-only.yml'],check=True)
           assert subprocess.check_output(['git','write-tree'],text=True).strip() == 'f7c7d0cd294ab271eaeae60bca78dce93fa2aa41'
+          Path('.github/workflows/publish-v321-only.yml').unlink()
           subprocess.run(['git','checkout','--detach','3c0bc8b0e07740be8f45b046cdf2c88b29681120'],check=True)
           subprocess.run(['git','fsck','--no-dangling'],check=True)
       - name: Set up Node
